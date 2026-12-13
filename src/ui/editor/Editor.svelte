@@ -21,6 +21,8 @@
   import { mmss, bpmText } from '../common/format';
   import Timeline from './Timeline.svelte';
   import InsertSheet from './InsertSheet.svelte';
+  import FillSheet from './FillSheet.svelte';
+  import { fillNeed, type FillSuggestion } from '../../core/fill';
   import ExportSheet from '../choreo/ExportSheet.svelte';
   import { openChoreo, persistChoreo, renderBody } from '../choreo/service';
   import type { Range, Selection } from './types';
@@ -44,6 +46,7 @@
   let playing = $state(false);
   let insert = $state<'snippet' | 'song' | 'effect' | null>(null);
   let exporting = $state(false);
+  let filling = $state(false);
   let currentPath = path;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -59,6 +62,7 @@
   );
   const status = $derived(limit ? evaluateLength(lengthSec, limit) : 'none');
   const blockers = $derived(ch ? exportBlockers(ch, app.library, r => app.isMissing(r)) : []);
+  const need = $derived(limit ? fillNeed(lengthSec, limit) : null);
   const match = $derived(app.library.settings.loudness?.match ?? true);
   const active = $derived(ch?.tracks.find(t => t.id === activeTrack) ?? ch?.tracks[0]);
 
@@ -254,6 +258,15 @@
     });
     insert = null;
   }
+  /** Last stretched item on the active track: fills go in front of it, so the ending stays the ending. */
+  const lastPart = $derived(active?.items.filter(i => !i.native).at(-1));
+  function doFill(f: FillSuggestion, where: 'playhead' | 'beforeLast') {
+    if (!active) return;
+    const at = where === 'beforeLast' && lastPart ? lastPart.at : bar(playhead);
+    apply(b => paste(b, itemClip(f.source, f.srcStart, f.srcEnd), at, active.id, 'insert'));
+    seek(at);
+    app.toast(`${f.bars} Takte eingefügt.`, 'ok');
+  }
   function newMarker() {
     const at = bar(playhead);
     apply(b => addMarker(b, { name: `Teil ${b.markers.length + 1}`, color: COLORS[b.markers.length % COLORS.length], atBeat: at }));
@@ -296,7 +309,7 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (!ch || app.sheet || insert || exporting) return;
+    if (!ch || app.sheet || insert || exporting || filling) return;
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
@@ -355,6 +368,7 @@
           {:else}zu kurz (min. {mmss(limit!.minSec!)}){/if}
         </span>
       </div>
+      {#if need}<button class="btn fill" onclick={() => (filling = true)} title="Passende Teile vorschlagen, um die Mindestlänge zu erreichen">Auffüllen…</button>{/if}
       <label class="bpm">
         <span class="muted small">Tempo</span>
         <input class="input tabular" type="number" min="40" max="240" step="0.5" value={ch.targetBpm}
@@ -520,6 +534,9 @@
   {#if insert}
     <InsertSheet mode={insert} targetBpm={tlTempoAt(ch, playhead)} onclose={() => (insert = null)} oninsert={doInsert} oneffect={doEffect} />
   {/if}
+  {#if filling && need}
+    <FillSheet needSec={need} bpm={tlTempoAt(ch, lastPart?.at ?? playhead)} canBeforeLast={!!lastPart} onclose={() => (filling = false)} oninsert={doFill} />
+  {/if}
   {#if exporting}<ExportSheet choreo={ch} onclose={() => (exporting = false)} />{/if}
 {:else}
   <div class="empty"><span class="spinner"></span></div>
@@ -536,6 +553,7 @@
   .len.ok { border-left-color: var(--ok); }
   .len.near { border-left-color: var(--warn); }
   .len.over, .len.under { border-left-color: var(--bad); color: var(--bad); }
+  .fill { border: 1px solid var(--bad); color: var(--bad); }
   .bpm { display: flex; flex-direction: column; gap: 2px; }
   .bpm .input { width: 76px; height: 30px; }
   .toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 20px 12px; flex-wrap: wrap; }
