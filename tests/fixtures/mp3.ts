@@ -15,8 +15,7 @@ export function makeMp3({ seconds = 1, title, artist, seed = 0 }: { seconds?: nu
     const w = new ID3Writer(mp3.buffer);
     if (title) w.setFrame('TIT2', title);
     if (artist) w.setFrame('TPE1', [artist]);
-    w.addTag();
-    mp3 = new Uint8Array(w.arrayBuffer);
+    mp3 = new Uint8Array(w.addTag());
   }
   return mp3;
 }
