@@ -190,7 +190,14 @@ export function copyRange(c: ChoreoBody, trackIds: string[], from: number, to: n
  * (created if missing). 'insert' first opens a gap of the clipboard's length on all tracks.
  */
 export function paste(c: ChoreoBody, clip: Clipboard, at: number, trackId: string, mode: 'insert' | 'overlay'): ChoreoBody {
-  let out = mode === 'insert' ? insertBars(c, at, clip.lengthBeats) : c;
+  let out = c;
+  if (mode === 'insert') {
+    // The back half of a part split by the gap no longer continues seamlessly: it gets a normal join.
+    const before = new Set(c.tracks.flatMap(t => t.items.map(i => i.id)));
+    const resume = at + clip.lengthBeats;
+    out = mapItems(insertBars(c, at, clip.lengthBeats), null, items =>
+      items.map(it => (it.at === resume && !before.has(it.id) ? { ...it, join: { ...DEFAULT_TRANSITION } } : it)));
+  }
   const first = Math.max(0, out.tracks.findIndex(t => t.id === trackId));
   while (out.tracks.length < first + clip.tracks.length) out = addTrack(out);
   clip.tracks.forEach((ct, i) => {

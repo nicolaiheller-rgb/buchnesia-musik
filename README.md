@@ -69,21 +69,51 @@ Für Marschteile, Intros, Finale und Effekte:
 ## 6. Eine Choreo bauen
 
 1. **Choreos → „＋ Neue Choreo“**: Name, Kategorie und Session eingeben.
-2. **„Bearbeiten“** öffnet den Editor. Oben ist die Zeitleiste in Takten, darunter die Zählzeiten in 8ern.
-3. **„＋ Song-Teil“** oder **„＋ Schnipsel“** fügt Musik an der Abspielposition ein. Mit **„passt zum Tempo“** siehst du nur Passendes.
-4. **Bereich löschen:** Auf dem Taktlineal ziehen und dann **„Takte löschen“** klicken. Alles rastet auf ganze Takte.
-5. **Übergänge:** Klick auf die Naht zwischen zwei Teilen. Zur Wahl stehen ein weicher **Crossfade** (Standard: 1 Takt) oder ein **harter Schnitt auf die Eins**.
-6. **Tempo:** Alle Teile werden auf das Ziel-Tempo der Choreo gebracht. Ab ±8 % Abweichung warnt die App, weil es dann hörbar wird.
-7. Oben rechts steht die **Länge**: grün = passt, gelb = knapp, rot = zu lang oder zu kurz.
-8. **„Als Version speichern“** hält einen Stand fest, zu dem du jederzeit zurückkannst.
+2. **„Bearbeiten“** öffnet den Editor. Oben ist das Taktlineal, darunter die Spuren und ganz unten die Zählzeiten in 8ern.
+3. **„＋ Song-Teil“** oder **„＋ Schnipsel“** fügt Musik an der Abspielposition in die aktive Spur ein. Mit **„passt zum Tempo“** siehst du nur Passendes.
+4. **Übergänge:** Klick auf den runden Knopf an der Naht zwischen zwei Teilen. Zur Wahl stehen eine weiche **Beat-Überblendung** (1–16 Schläge) oder ein **harter Schnitt auf die Eins**. „Vorhören“ spielt die Stelle in einer Schleife.
+5. Oben steht die **Länge**: grün = passt, gelb = knapp, rot = zu lang oder zu kurz.
+6. **„Als Version speichern“** hält einen Stand fest, zu dem du jederzeit zurückkannst.
+
+### Spuren (wie in Audacity, aber immer im Takt)
+
+- **„＋ Spur hinzufügen“** legt beliebig viele Spuren an, z. B. für Pfiffe, Effekte oder einen zweiten Song zum Überlagern. Pro Spur gibt es **M** (stumm), **S** (solo), Lautstärke und die Reihenfolge.
+- **Bereich auswählen:** Auf einer Spur ziehen wählt Takte auf dieser Spur (über mehrere Spuren ziehen wählt mehrere). Auf dem Taktlineal ziehen wählt alle Spuren. Alles rastet auf ganze Takte, mit gedrückter **Alt**-Taste auf einzelne Schläge.
+- **Verschieben:** Ein Teil oder eine Auswahl mit der Maus ziehen, auch auf eine andere Spur. Am Rand eines Teils ziehen kürzt oder verlängert es.
+- **Ausschneiden und woanders einsetzen:** Bereich auswählen → **Strg + X** (die Lücke bleibt) → Abspielposition und Spur anklicken → **Strg + V**. Beim Einfügen rückt alles danach **auf allen Spuren** nach hinten, damit Pfiffe und Effekte synchron bleiben. **Strg + Umschalt + V** („Überlagern“) legt es stattdessen über das Bestehende.
+- **„Takte entfernen“** löscht die ausgewählten Takte auf allen Spuren und schließt die Lücke. **Entf** leert nur die Auswahl.
+
+### Tempo
+
+- **Tempo** oben ist das Grundtempo. Alle Teile werden darauf gebracht. Ab ±8 % Abweichung warnt die App, weil es dann hörbar wird.
+- **„Tempo ab hier“** setzt ab dem aktuellen Takt ein neues Tempo, z. B. für ein schnelleres Finale. Das Fähnchen im Taktlineal anklicken zum Ändern oder Entfernen.
+- **Songs mit schwankendem Tempo** (live eingespielt) erkennt die Analyse selbst. Sie bekommen in der Bibliothek das Etikett **„Tempo schwankt“**, und die App hält den Takt trotzdem. Im **Beat-Raster** eines Songs kannst du einzelne Schlaglinien mit der Maus verschieben, mit **„Tempowechsel hier“** einen Tempowechsel setzen oder mit **„Gleichmäßig machen“** wieder ein festes Tempo nehmen.
+- **Originaltempo** (im Teil anhaken) spielt ein Teil ungestreckt ab, z. B. für Sprache oder Effekte.
+
+### Auffüllen
+
+Ist die Choreo kürzer als die Mindestzeit, erscheint neben der Länge **„Auffüllen…“**. Die App schlägt passende Schnipsel und Song-Teile vor: ganze 8er, höchstens ±8 % Tempo-Unterschied, das Passendste zuerst. Vorhören, dann einfügen, entweder vor dem letzten Teil (damit das Finale das Finale bleibt) oder an der Abspielposition.
+
+### Lautstärke
+
+Jeder Song und Schnipsel wird beim Analysieren gemessen. Mit **Einstellungen → Lautstärke → „Lautstärke angleichen“** (Standard: an) klingen leise und laute Teile gleich laut. Deine eigene Lautstärke pro Teil kommt obendrauf. Der Export wird auf eine einheitliche Lautheit gebracht (Standard −14 LUFS, wie bei Streamingdiensten) und nie übersteuert.
+
+### Versionen vergleichen
+
+In der Choreo-Übersicht öffnet **„Versionen vergleichen“** zwei Stände übereinander: Neues ist grün, Entferntes rot, Geändertes orange, dazu der Längenunterschied. **„A hören“ / „B hören“** wechselt beim Abspielen am selben Takt.
 
 | Taste | Funktion |
 |---|---|
 | Leertaste | Abspielen / Pause |
 | S | an der Abspielposition teilen |
+| Strg + C / X / V | kopieren / ausschneiden / einfügen (alles danach rückt nach hinten) |
+| Strg + Umschalt + V | überlagern |
+| Entf | Auswahl leeren |
+| Umschalt + Entf | Takte entfernen (Lücke schließen) |
+| Strg + A | alles auswählen |
 | M | Markierung setzen |
-| Entf | Auswahl löschen |
 | Strg + Z / Strg + Y | rückgängig / wiederholen |
+| Strg + Mausrad | Zoom |
 | Pos1 | zum Anfang |
 
 Die App speichert automatisch. Deine Original-Songs werden nie verändert.

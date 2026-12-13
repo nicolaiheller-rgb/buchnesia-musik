@@ -142,3 +142,19 @@ test('joins, items, tempo changes, versions and sources', () => {
   expect(changed.tracks[1].items).toHaveLength(0);
   expect(restoreVersion(changed, 1).tracks[1].items).toHaveLength(1);
 });
+
+test('a part pasted into the middle of another crossfades into the continuation', () => {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 32) };
+  const clip = copyRange({ ...c, ...appendItem(c, c.tracks[0].id, B, 0, 8) }, [c.tracks[0].id], 32, 40);
+  c = { ...c, ...paste(c, clip, 16, c.tracks[0].id, 'insert') };
+  expect(spans(c)).toEqual([[0, 16], [16, 24], [24, 40]]);
+  expect(c.tracks[0].items[2].join).toEqual(DEFAULT_TRANSITION);
+});
+
+test('a plain split stays seamless', () => {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 32) };
+  c = { ...c, ...splitAt(c, [c.tracks[0].id], 16) };
+  expect(c.tracks[0].items[1].join.type).toBe('cut');
+});

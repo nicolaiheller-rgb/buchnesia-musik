@@ -22,7 +22,8 @@
   let pos = $state(0);
   const audio: Record<string, Audio> = {};
 
-  const bodyFor = (k: Key): ChoreoBody => (k === 'now' ? bodyOf(ch) : ch.versions.find(v => v.n === k)!.body);
+  const snap = $derived($state.snapshot(ch) as Choreo);
+  const bodyFor = (k: Key): ChoreoBody => (k === 'now' ? bodyOf(snap) : snap.versions.find(v => v.n === k)!.body);
   const labelFor = (k: Key) => (k === 'now' ? 'Aktueller Stand' : `v${k}${ch.versions.find(v => v.n === k)?.label ? ` – ${ch.versions.find(v => v.n === k)!.label}` : ''}`);
   const src = (r: Parameters<typeof app.srcInfo>[0]) => app.srcInfo(r);
   const A = $derived(bodyFor(aKey));
@@ -47,7 +48,7 @@
 
   async function audioFor(k: Key): Promise<Audio> {
     const id = String(k);
-    if (!audio[id]) audio[id] = (await renderBody({ ...ch, ...structuredClone($state.snapshot(bodyFor(k)) as ChoreoBody) })).audio;
+    if (!audio[id]) audio[id] = (await renderBody({ ...snap, ...structuredClone(bodyFor(k)) })).audio;
     return audio[id];
   }
   /** Plays side `s`; when switching while playing, continues at the same bar. */

@@ -433,7 +433,7 @@
         {@const t = trackOf(itemSel.id)}
         <div class="insp">
           <div class="head"><b>{itemSel.native ? '◆ ' : ''}{nameOf(itemSel.source)}</b>
-            <span class="muted small">{itemSel.source.kind === 'snippet' ? 'Schnipsel' : 'Song'} · Spur {t?.name} ·
+            <span class="muted small">{itemSel.source.kind === 'snippet' ? 'Schnipsel' : 'Song'} · auf „{t?.name}“ ·
               {#if itemSel.native}Originaltempo ({bpmText(info?.grid.bpm)} BPM){:else}{bpmText(info?.grid.bpm)} BPM → {bpmText(tlTempoAt(ch, itemSel.at))} BPM{/if}
               {#if itemLay.warnStretch}<span class="pill warn">starke Tempo-Änderung</span>{/if}</span></div>
           <div class="controls">
