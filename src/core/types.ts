@@ -12,6 +12,8 @@ export interface BeatGrid {
   /** Which of the first four beats is the "1" of a bar. */
   downbeat: 0 | 1 | 2 | 3;
   countStyle: '8' | '6/8';
+  /** Tempo map: [beat, seconds] pairs, sorted. When present it replaces bpm/firstBeatSec for timing. */
+  anchors?: [number, number][];
 }
 
 export type AnalysisState = 'pending' | 'done' | 'failed';
@@ -32,6 +34,10 @@ export interface Song {
   addedAt: string;
   /** BPM from iTunes, used as a plausibility hint. */
   bpmHint?: number;
+  /** The tempo map is not a straight grid. */
+  tempoVaries?: boolean;
+  /** Integrated loudness (LUFS). */
+  lufs?: number;
 }
 
 export interface Snippet {
@@ -45,6 +51,7 @@ export interface Snippet {
   durationSec: number;
   analysis: AnalysisState;
   needsCheck: boolean;
+  lufs?: number;
 }
 
 export interface Settings {
