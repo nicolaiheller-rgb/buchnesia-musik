@@ -74,3 +74,41 @@ export interface Audio {
   channels: [Float32Array, Float32Array];
   durationSec: number;
 }
+
+export type SourceRef = { kind: 'song' | 'snippet'; id: string };
+
+/** A piece of a source between two source beats. */
+export interface Clip { id: string; source: SourceRef; startBeat: number; endBeat: number; keepTempo: boolean; gainDb: number }
+
+export type TransitionType = 'crossfade' | 'cut';
+export interface Transition { type: TransitionType; beats: number }
+
+/** One-shot played over the music at a timeline beat. */
+export interface EffectHit { id: string; snippetId: string; atBeat: number; gainDb: number }
+export interface Marker { id: string; name: string; color: string; atBeat: number }
+
+export interface ChoreoBody {
+  name: string;
+  category: Category;
+  dancers: string;
+  startSession: number;
+  targetBpm: number;
+  ruleSetId?: string;
+  limitOverride?: { minSec?: number; maxSec?: number };
+  /** Count shift for the count row (4 → the routine starts on "5"). */
+  countOffset: number;
+  clips: Clip[];
+  transitions: Transition[];
+  effects: EffectHit[];
+  markers: Marker[];
+}
+
+export interface ChoreoVersion { n: number; savedAt: string; label: string; body: ChoreoBody }
+
+export interface Choreo extends ChoreoBody {
+  schema: number;
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: ChoreoVersion[];
+}
