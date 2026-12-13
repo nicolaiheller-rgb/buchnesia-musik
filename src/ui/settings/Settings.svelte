@@ -99,6 +99,23 @@
   </section>
 
   <section class="card">
+    <h3>Lautstärke</h3>
+    <label class="row"><span>Lautstärke angleichen</span>
+      <input type="checkbox" checked={s.loudness.match} onchange={e => set({ loudness: { ...s.loudness, match: e.currentTarget.checked } })} aria-label="Lautstärke angleichen" />
+    </label>
+    <p class="muted small">Alle Teile klingen gleich laut, und der Export bekommt eine einheitliche Lautheit ohne Übersteuern.</p>
+    <label class="row"><span>Export-Lautheit</span>
+      <select class="input" value={String(s.loudness.exportLufs)} disabled={!s.loudness.match}
+        onchange={e => set({ loudness: { ...s.loudness, exportLufs: Number(e.currentTarget.value) } })} aria-label="Export-Lautheit">
+        <option value="-16">Ruhig (−16 LUFS)</option>
+        <option value="-14">Standard (−14 LUFS)</option>
+        <option value="-11">Laut (−11 LUFS)</option>
+        <option value="-9">Sehr laut (−9 LUFS)</option>
+      </select>
+    </label>
+  </section>
+
+  <section class="card">
     <h3>Export</h3>
     <label class="row"><span>Dateiname</span><input class="input wide" value={s.nameTemplate} onchange={e => set({ nameTemplate: e.currentTarget.value || DEFAULT_TEMPLATE })} /></label>
     <div class="row"><span></span>

@@ -3,7 +3,7 @@
   import Sheet from '../common/Sheet.svelte';
   import { app } from '../state.svelte';
   import { player } from '../../audio/player';
-  import { beatToSec, tapTempo } from '../../core/grid';
+  import { beatToSec, secToBeat, tapTempo, tempoAt, tempoSections, addTempoChange, moveBeat, resetTempoMap, nearestBarBeat } from '../../core/grid';
   import { snippetBars } from '../../core/snippets';
   import type { Audio, BeatGrid, SourceRef } from '../../core/types';
   import { bpmText } from '../common/format';
@@ -21,6 +21,10 @@
   let playing = $state(false);
   const VIEW_BARS = 8;
   const viewLen = $derived((VIEW_BARS * 4 * 60) / grid.bpm);
+  const mapped = $derived(!!grid.anchors);
+  const sections = $derived(tempoSections(grid));
+  let changeBpm = $state(Math.round(grid.bpm * 10) / 10);
+  let dragBeat: number | null = null;
 
   onMount(() => {
     let raf = 0;
@@ -39,8 +43,11 @@
   function beatTimes(): number[] {
     if (!audio) return [];
     const out: number[] = [];
-    const period = 60 / grid.bpm;
-    for (let t = grid.firstBeatSec; t < audio.durationSec; t += period) out.push(t);
+    for (let k = Math.ceil(secToBeat(grid, 0)); ; k++) {
+      const t = beatToSec(grid, k);
+      if (t >= audio.durationSec || out.length > 20000) break;
+      if (t >= 0) out.push(t);
+    }
     return out;
   }
 
@@ -67,7 +74,7 @@
       g.fillRect(x, h / 2 - mx * h * 0.45, 1, Math.max(1, (mx - mn) * h * 0.45));
     }
     const accent = css.getPropertyValue('--accent');
-    const first = Math.ceil(((viewStart - grid.firstBeatSec) * grid.bpm) / 60);
+    const first = Math.ceil(secToBeat(grid, viewStart));
     for (let k = first; ; k++) {
       const t = beatToSec(grid, k);
       if (t > viewStart + viewLen) break;
@@ -94,10 +101,36 @@
     if (e.key === 't' || e.key === 'T') { e.preventDefault(); tap(); }
     if (e.key === ' ') { e.preventDefault(); player.toggle(); }
   }
-  function canvasClick(e: MouseEvent) {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    player.seek(viewStart + ((e.clientX - r.left) / r.width) * viewLen);
+  const secAt = (e: MouseEvent) => {
+    const r = canvas!.getBoundingClientRect();
+    return viewStart + ((e.clientX - r.left) / r.width) * viewLen;
+  };
+  /** Mouse down near a beat line starts dragging that beat; elsewhere it moves the playhead. */
+  function canvasDown(e: MouseEvent) {
+    const t = secAt(e);
+    const k = Math.round(secToBeat(grid, t));
+    const pxPerSec = canvas!.clientWidth / viewLen;
+    if (Math.abs(beatToSec(grid, k) - t) * pxPerSec <= 6) { dragBeat = k; return; }
+    player.seek(t);
   }
+  function canvasMove(e: MouseEvent) {
+    if (dragBeat === null) return;
+    const t = secAt(e);
+    // keep neighbours in order
+    if (t > beatToSec(grid, dragBeat - 1) + 0.05 && t < beatToSec(grid, dragBeat + 1) - 0.05) grid = moveBeat(grid, dragBeat, t);
+  }
+  function canvasUp() { dragBeat = null; }
+  function tempoChangeHere() {
+    const bar = nearestBarBeat(grid, secToBeat(grid, player.position()));
+    grid = addTempoChange(grid, bar, changeBpm);
+  }
+  function removeSection(fromBeat: number) {
+    // a section is removed by continuing the previous tempo from its start
+    const prev = tempoAt(grid, fromBeat - 1);
+    grid = addTempoChange(grid, fromBeat, prev);
+    if (tempoSections(grid).length <= 1) grid = resetTempoMap(grid);
+  }
+  $effect(() => { if (!dragBeat) changeBpm = Math.round(tempoAt(grid, secToBeat(grid, pos)) * 10) / 10; });
   function firstBeatHere() {
     const p = player.position();
     const period = 60 / grid.bpm;
@@ -112,7 +145,7 @@
   };
   function save() {
     const g = $state.snapshot(grid);
-    if (ref.kind === 'song') app.updateSong(ref.id, { grid: g, needsCheck: false });
+    if (ref.kind === 'song') app.updateSong(ref.id, { grid: g, needsCheck: false, tempoVaries: !!g.anchors });
     else app.updateSnippet(ref.id, { grid: g, needsCheck: false, lengthBars: snippetBars(g, entry.durationSec) });
     if (app.nowPlaying) app.nowPlaying = { ...app.nowPlaying, bpm: g.bpm };
     app.toast('Beat-Raster gespeichert.', 'ok');
@@ -127,14 +160,15 @@
   {#if !audio}
     <div class="empty"><span class="spinner"></span></div>
   {:else}
-    <canvas bind:this={canvas} class="wave" onclick={canvasClick} aria-label="Wellenform mit Beat-Raster"></canvas>
+    <canvas bind:this={canvas} class="wave" onmousedown={canvasDown} onmousemove={canvasMove} onmouseup={canvasUp} onmouseleave={canvasUp}
+      aria-label="Wellenform mit Beat-Raster"></canvas>
     <input type="range" class="view" min="0" max={Math.max(0, audio.durationSec - viewLen)} step="0.1" bind:value={viewStart} aria-label="Ansicht verschieben" />
     <div class="controls">
       <div class="group">
         <button class="btn play" onclick={() => player.toggle()} aria-label="Abspielen">{playing ? '❚❚' : '▶'}</button>
         <label class="check"><input type="checkbox" bind:checked={metronome} /> Metronom</label>
       </div>
-      <div class="group">
+      <div class="group" class:locked={mapped} title={mapped ? 'Das Tempo schwankt: erst „Gleichmäßig machen“' : ''}>
         <span class="muted">BPM</span>
         <button class="btn icon" onclick={() => (grid.bpm = Math.round((grid.bpm - 0.1) * 10) / 10)} aria-label="BPM minus">−</button>
         <input class="input bpm tabular" type="number" step="0.1" min="40" max="240" bind:value={grid.bpm} aria-label="BPM" />
@@ -148,7 +182,7 @@
       </div>
     </div>
     <div class="controls">
-      <div class="group">
+      <div class="group" class:locked={mapped}>
         <button class="btn" onclick={firstBeatHere}>Erster Schlag hier</button>
         <button class="btn icon" onclick={() => nudge(-5)} aria-label="5 ms früher">←</button>
         <button class="btn icon" onclick={() => nudge(5)} aria-label="5 ms später">→</button>
@@ -159,6 +193,29 @@
         <button class="chip" class:on={grid.countStyle === '8'} onclick={() => (grid.countStyle = '8')}>8er</button>
         <button class="chip" class:on={grid.countStyle === '6/8'} onclick={() => (grid.countStyle = '6/8')}>6/8</button>
       </div>
+    </div>
+    <div class="tempo card">
+      <div class="group">
+        <b>Tempo</b>
+        {#if mapped}<span class="pill warn">Tempo schwankt</span>{/if}
+        <span class="muted small">Schlaglinien lassen sich mit der Maus auf den echten Schlag ziehen.</span>
+      </div>
+      <div class="group">
+        <input class="input bpm tabular" type="number" step="0.1" min="40" max="240" bind:value={changeBpm} aria-label="Neues Tempo" />
+        <button class="btn" onclick={tempoChangeHere}>Tempowechsel hier</button>
+        {#if mapped}<button class="btn ghost" onclick={() => (grid = resetTempoMap(grid))}>Gleichmäßig machen</button>{/if}
+      </div>
+      {#if mapped}
+        <ul class="sections">
+          {#each sections as sec, i}
+            <li>
+              <span class="tabular">ab Takt {Math.floor((sec.fromBeat - grid.downbeat) / 4) + 1}</span>
+              <b class="tabular">{bpmText(Math.round(sec.bpm * 10) / 10)}</b>
+              {#if i > 0}<button class="btn ghost small" onclick={() => removeSection(sec.fromBeat)} aria-label="Tempowechsel entfernen">✕</button>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </div>
   {/if}
   {#snippet footer()}
@@ -175,4 +232,10 @@
   .bpm { width: 76px; text-align: center; }
   .play { width: 36px; height: 36px; border-radius: 50%; padding: 0; background: var(--text); color: var(--bg); }
   .check { display: flex; gap: 6px; align-items: center; }
+  .locked { opacity: 0.4; pointer-events: none; }
+  .tempo { margin-top: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .tempo .group { justify-content: space-between; }
+  .small { font-size: 12px; }
+  .sections { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .sections li { display: flex; gap: 8px; align-items: center; padding: 4px 10px; border-radius: 8px; background: var(--bg-hover); font-size: 13px; }
 </style>
