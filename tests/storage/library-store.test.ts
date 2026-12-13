@@ -1,7 +1,7 @@
 import { test, expect } from 'vitest';
 import { MemoryDir } from '../../src/storage/dir';
 import {
-  initFolder, loadLibrary, saveLibrary, backupOnLaunch, rescan, moveToTrash, LibraryCorruptError,
+  initFolder, loadLibrary, saveLibrary, backupOnLaunch, latestBackup, rescan, moveToTrash, LibraryCorruptError,
 } from '../../src/storage/library-store';
 
 test('initFolder creates the layout', async () => {
@@ -76,4 +76,25 @@ test('moveToTrash keeps both files on name clash', async () => {
   expect(to).toBe('Papierkorb/a (2).mp3');
   expect(await d.exists('Songs/a.mp3')).toBe(false);
   expect(await d.readBytes('Papierkorb/a.mp3')).toEqual(new Uint8Array([2]));
+});
+
+test('a corrupt library is never backed up and restore finds the last good backup', async () => {
+  const d = new MemoryDir();
+  await initFolder(d);
+  await backupOnLaunch(d, new Date(2026, 11, 1, 10, 0, 0));
+  const good = await latestBackup(d);
+  await d.writeText('buchnesia.json', '{"schema":1,"songs":[');
+  for (let i = 1; i <= 12; i++) await backupOnLaunch(d, new Date(2026, 11, 2, 10, 0, i));
+  expect(await latestBackup(d)).toBe(good);
+  const goodText = (await d.readText(good!))!;
+  expect(() => JSON.parse(goodText)).not.toThrow();
+});
+
+test('latestBackup skips unreadable backup files', async () => {
+  const d = new MemoryDir();
+  await initFolder(d);
+  await backupOnLaunch(d, new Date(2026, 11, 1, 10, 0, 0));
+  const good = await latestBackup(d);
+  await d.writeText('.backup/buchnesia-20261202-100000.json', 'kaputt');
+  expect(await latestBackup(d)).toBe(good);
 });

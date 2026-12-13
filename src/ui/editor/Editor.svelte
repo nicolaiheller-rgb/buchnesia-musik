@@ -103,7 +103,11 @@
   async function flushSave() {
     saveTimer = null;
     if (!ch) return;
-    currentPath = await persistChoreo($state.snapshot(ch) as Choreo);
+    try {
+      currentPath = await persistChoreo($state.snapshot(ch) as Choreo);
+    } catch (e) {
+      app.toast(`Nicht gespeichert: ${(e as Error).message}`, 'error');
+    }
   }
 
   function scheduleRender(delay = 300) {

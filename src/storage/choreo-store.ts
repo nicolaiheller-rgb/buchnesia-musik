@@ -41,6 +41,7 @@ async function findPath(dir: Dir, id: string): Promise<string | null> {
 
 /** Saves the routine; moves its folder (with exports) when name, category or session changed. */
 export async function saveChoreo(dir: Dir, ch: Choreo): Promise<string> {
+  if (ch.schema > 1) throw new Error(`„${ch.name}“ stammt aus einer neueren Version von Buchnesia Musik und wird nicht überschrieben.`);
   const desired = choreoFolder(ch);
   const existing = await findPath(dir, ch.id);
   let folder: string;

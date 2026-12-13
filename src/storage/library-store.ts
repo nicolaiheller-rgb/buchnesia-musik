@@ -77,7 +77,8 @@ function stamp(d: Date): string {
 
 export async function backupOnLaunch(dir: Dir, now: Date): Promise<void> {
   const text = await dir.readText(LIBRARY_FILE);
-  if (text === null) return;
+  // never back up a broken library: it would become the "latest" backup and push good ones out
+  if (text === null || !isJson(text)) return;
   await dir.writeText(`.backup/buchnesia-${stamp(now)}.json`, text);
   const backups = (await dir.list('.backup'))
     .filter(e => e.kind === 'file' && /^buchnesia-\d{8}-\d{6}\.json$/.test(e.name))
@@ -88,9 +89,18 @@ export async function backupOnLaunch(dir: Dir, now: Date): Promise<void> {
   }
 }
 
+/** Newest backup that is readable JSON. */
 export async function latestBackup(dir: Dir): Promise<string | null> {
-  const backups = (await dir.list('.backup')).map(e => e.name).filter(n => n.startsWith('buchnesia-')).sort();
-  return backups.length ? `.backup/${backups[backups.length - 1]}` : null;
+  const backups = (await dir.list('.backup')).map(e => e.name).filter(n => n.startsWith('buchnesia-')).sort().reverse();
+  for (const name of backups) {
+    const text = await dir.readText(`.backup/${name}`);
+    if (text !== null && isJson(text)) return `.backup/${name}`;
+  }
+  return null;
+}
+
+function isJson(text: string): boolean {
+  try { JSON.parse(text); return true; } catch { return false; }
 }
 
 export async function rescan(dir: Dir, lib: Library): Promise<{ added: string[]; missing: string[] }> {

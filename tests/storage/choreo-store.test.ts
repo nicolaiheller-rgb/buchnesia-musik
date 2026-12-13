@@ -46,3 +46,13 @@ test('delete moves to trash', async () => {
   expect(await dir.exists('Choreos/Tanzmariechen/2026-27 Weg')).toBe(false);
   expect((await dir.list('Papierkorb')).map(e => e.name)).toEqual(['2026-27 Weg']);
 });
+
+test('a routine from a newer app version is never overwritten', async () => {
+  const ch = newChoreo({ name: 'Zukunft', category: 'Garde', startSession: 2026, targetBpm: 124 });
+  const path = await saveChoreo(dir, ch);
+  const newer = JSON.stringify({ ...ch, schema: 2, extra: 'neu' });
+  await dir.writeText(path, newer);
+  const loaded = await loadChoreo(dir, path);
+  await expect(saveChoreo(dir, { ...loaded, name: 'Geändert' })).rejects.toThrow(/neueren Version/);
+  expect(await dir.readText(path)).toBe(newer);
+});
