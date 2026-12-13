@@ -1,3 +1,5 @@
+import { migrateChoreo, CHOREO_SCHEMA } from '../core/migrate';
+import type { SrcLookup } from '../core/layout';
 import type { Choreo } from '../core/types';
 import type { Dir } from './dir';
 import { dirname } from './dir';
@@ -9,7 +11,7 @@ export const CHOREO_FILE = 'choreo.json';
 
 export type ChoreoListEntry = { path: string; choreo: Choreo } | { path: string; error: string };
 
-export async function listChoreos(dir: Dir): Promise<ChoreoListEntry[]> {
+export async function listChoreos(dir: Dir, info?: SrcLookup): Promise<ChoreoListEntry[]> {
   const out: ChoreoListEntry[] = [];
   for (const cat of CATEGORIES) {
     for (const e of await dir.list(`Choreos/${cat}`)) {
@@ -18,7 +20,7 @@ export async function listChoreos(dir: Dir): Promise<ChoreoListEntry[]> {
       const text = await dir.readText(path);
       if (text === null) continue;
       try {
-        const choreo = JSON.parse(text) as Choreo;
+        const choreo = migrateChoreo(JSON.parse(text), info);
         if (!choreo || typeof choreo.id !== 'string') throw new Error();
         out.push({ path, choreo });
       } catch {
@@ -41,7 +43,7 @@ async function findPath(dir: Dir, id: string): Promise<string | null> {
 
 /** Saves the routine; moves its folder (with exports) when name, category or session changed. */
 export async function saveChoreo(dir: Dir, ch: Choreo): Promise<string> {
-  if (ch.schema > 1) throw new Error(`„${ch.name}“ stammt aus einer neueren Version von Buchnesia Musik und wird nicht überschrieben.`);
+  if (ch.schema > CHOREO_SCHEMA) throw new Error(`„${ch.name}“ stammt aus einer neueren Version von Buchnesia Musik und wird nicht überschrieben.`);
   const desired = choreoFolder(ch);
   const existing = await findPath(dir, ch.id);
   let folder: string;
@@ -61,10 +63,10 @@ export async function saveChoreo(dir: Dir, ch: Choreo): Promise<string> {
   return path;
 }
 
-export async function loadChoreo(dir: Dir, path: string): Promise<Choreo> {
+export async function loadChoreo(dir: Dir, path: string, info?: SrcLookup): Promise<Choreo> {
   const text = await dir.readText(path);
   if (text === null) throw new Error('Choreo nicht gefunden.');
-  return JSON.parse(text) as Choreo;
+  return migrateChoreo(JSON.parse(text), info);
 }
 
 export async function deleteChoreo(dir: Dir, path: string): Promise<string> {
