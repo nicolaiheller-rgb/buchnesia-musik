@@ -57,7 +57,7 @@ export interface Snippet {
 export interface LoudnessSettings { match: boolean; exportLufs: number }
 
 export interface Settings {
-  loudness?: LoudnessSettings;
+  loudness: LoudnessSettings;
   clubName: string;
   renewalCycle: number;
   ruleSets: RuleSet[];

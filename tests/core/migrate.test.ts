@@ -51,7 +51,7 @@ test('effects become native items on an "Effekte" track covering the whole file'
   expect(t.items).toHaveLength(1);
   const e = t.items[0];
   expect(e.native).toBe(true);
-  expect(e.at).toBe(12);
+  expect(e.at).toBeCloseTo(11, 9);         // file start sits 0.5 s (1 beat) before the effect's beat 0
   expect(e.gainDb).toBe(-3);
   expect(e.srcStart).toBeCloseTo(-1, 9);   // file start = 0.5 s before beat 0 at 120 BPM
   expect(e.srcEnd).toBeCloseTo(3, 9);      // file end = 2 s

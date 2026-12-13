@@ -1,4 +1,5 @@
-import type { Audio, Choreo, ChoreoBody, Library, SourceRef } from '../core/types';
+import { integratedLufs, gainDb, limitPeak } from '../core/dsp/loudness';
+import type { Audio, Choreo, ChoreoBody, Library, LoudnessSettings, SourceRef } from '../core/types';
 import type { Dir } from '../storage/dir';
 import { applyTemplate, uniquePath } from '../core/filenames';
 import { choreoFolder } from '../core/paths';
@@ -34,9 +35,9 @@ export function exportBaseName(ch: Choreo, lib: Library, template?: string): str
 }
 
 export function exportBlockers(c: ChoreoBody, lib: Library, isMissing: (r: SourceRef) => boolean): string[] {
-  if (!c.clips.length) return ['Die Choreo ist noch leer.'];
+  const refs = c.tracks.flatMap(t => t.items.map(it => it.source));
+  if (!refs.length) return ['Die Choreo ist noch leer.'];
   const out: string[] = [];
-  const refs = [...c.clips.map(k => k.source), ...c.effects.map(e => ({ kind: 'snippet' as const, id: e.snippetId }))];
   const seen = new Set<string>();
   for (const r of refs) {
     const key = `${r.kind}:${r.id}`;
@@ -57,6 +58,7 @@ export async function exportChoreo(
   opts: { mp3: boolean; wav: boolean; template?: string },
   encodeMp3: Mp3Encode,
 ): Promise<{ files: string[]; limitStatus: LimitStatus }> {
+  audio = loudnessForExport(audio, lib.settings.loudness ?? DEFAULT_LOUDNESS);
   const folder = `${choreoFolder(ch)}/Export`;
   const base = exportBaseName(ch, lib, opts.template);
   const files: string[] = [];
@@ -80,4 +82,15 @@ export async function exportChoreo(
   const limit = choreoLimit(ch, lib);
   const len = measuredLength(audio.channels, audio.sampleRate, limit.measureFrom);
   return { files, limitStatus: evaluateLength(len, limit) };
+}
+
+export const DEFAULT_LOUDNESS: LoudnessSettings = { match: true, exportLufs: -14 };
+const PEAK_CEILING_DB = -1;
+
+/** Brings the export to the target loudness and keeps peaks under -1 dBFS (only when matching is on). */
+export function loudnessForExport(audio: Audio, s: LoudnessSettings): Audio {
+  if (!s.match) return audio;
+  const now = integratedLufs(audio);
+  const leveled = Number.isFinite(now) ? gainDb(audio, s.exportLufs - now) : audio;
+  return limitPeak(leveled, PEAK_CEILING_DB);
 }

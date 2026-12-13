@@ -1,6 +1,6 @@
 import type { BeatGrid, ChoreoBody, Item, SourceRef, Track } from './types';
-import { beatToSec, secToBeat } from './grid';
-import { tlBeatToSec, tlSecToBeat, tlChangeBeats } from './timeline';
+import { beatToSec, secToBeat, tempoAt } from './grid';
+import { tlBeatToSec, tlSecToBeat, tlChangeBeats, tlTempoAt } from './timeline';
 
 export interface SrcInfo { grid: BeatGrid; durationSec: number; missing: boolean; lufs?: number }
 export type SrcLookup = (r: SourceRef) => SrcInfo | undefined;
@@ -57,7 +57,9 @@ export function pieces(c: ChoreoBody, it: Item, info: SrcInfo): Piece[] {
     const tl0 = xs[i], tl1 = xs[i + 1];
     const s0 = beatToSec(info.grid, tl0 - off), s1 = beatToSec(info.grid, tl1 - off);
     const o0 = tlBeatToSec(c, tl0), o1 = tlBeatToSec(c, tl1);
-    out.push({ tl0, tl1, s0, s1, o0, o1, ratio: (s1 - s0) / (o1 - o0) });
+    // tempo quotient (not seconds quotient): exact for constant-tempo pieces, so the stretcher sees the same factor every time
+    const ratio = tlTempoAt(c, (tl0 + tl1) / 2) / tempoAt(info.grid, (tl0 + tl1) / 2 - off);
+    out.push({ tl0, tl1, s0, s1, o0, o1, ratio });
   }
   return out;
 }

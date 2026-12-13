@@ -1,6 +1,7 @@
 import type { Choreo, ChoreoBody, Item, SourceRef, TempoChange, Track, Transition } from './types';
 import type { SrcLookup } from './layout';
-import { secToBeat } from './grid';
+import { beatToSec, secToBeat } from './grid';
+import { tlBeatToSec, tlSecToBeat } from './timeline';
 import { uid } from './uid';
 
 export const CHOREO_SCHEMA = 2;
@@ -36,6 +37,7 @@ function bodyV1toV2(b: BodyV1, info?: SrcLookup): ChoreoBody {
     const last = merged[merged.length - 1];
     if (last && last.atBeat === t.atBeat) last.bpm = t.bpm; else merged.push(t);
   }
+  const tempo = { targetBpm: b.targetBpm, tempoChanges: merged };
   const tracks = [music];
   if (b.effects?.length) {
     const fx = newTrack('Effekte');
@@ -44,7 +46,10 @@ function bodyV1toV2(b: BodyV1, info?: SrcLookup): ChoreoBody {
       const src = info?.(ref);
       const srcStart = src ? secToBeat(src.grid, 0) : 0;
       const srcEnd = src ? secToBeat(src.grid, src.durationSec) : 4;
-      const it: Item = { id: e.id, source: ref, srcStart, srcEnd, at: e.atBeat, gainDb: e.gainDb, join: { type: 'cut', beats: 0 }, fadeIn: 0, fadeOut: 0, native: true };
+      // Phase 1 put the snippet's beat 0 on atBeat and played the whole file: the item starts one "lead" earlier
+      const lead = src ? beatToSec(src.grid, 0) - beatToSec(src.grid, srcStart) : 0;
+      const at = tlSecToBeat(tempo, tlBeatToSec(tempo, e.atBeat) - lead);
+      const it: Item = { id: e.id, source: ref, srcStart, srcEnd, at, gainDb: e.gainDb, join: { type: 'cut', beats: 0 }, fadeIn: 0, fadeOut: 0, native: true };
       fx.items.push(it);
     }
     tracks.push(fx);

@@ -25,6 +25,7 @@ export function defaultLibrary(): Library {
       activeRuleSetId: 'standard',
       nameTemplate: DEFAULT_TEMPLATE,
       theme: 'dark',
+      loudness: { match: true, exportLufs: -14 },
     },
   };
 }

@@ -21,7 +21,7 @@ serve<RenderRequest, RenderResponse>(req => {
   if (cache.size > 64) cache.clear();
   const body = req.body as ChoreoBody;
   const infos = req.infos as Record<string, SrcInfo>;
-  const r = render(body, ref => sources.get(keyOf(ref)), ref => infos[keyOf(ref)], { cache });
+  const r = render(body, ref => sources.get(keyOf(ref)), ref => infos[keyOf(ref)], { cache, match: req.match });
   const [left, right] = r.audio.channels;
   return { result: { type: 'audio', left, right, missing: r.missing, peakDb: r.peakDb }, transfer: [left.buffer, right.buffer] };
 });
