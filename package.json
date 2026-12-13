@@ -1,0 +1,33 @@
+{
+  "name": "buchnesia-musik",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@sveltejs/vite-plugin-svelte": "^5.1.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
+    "@xmldom/xmldom": "^0.9.12",
+    "browser-id3-writer": "^6.4.0",
+    "idb-keyval": "^6.3.0",
+    "music-metadata": "^13.4.0",
+    "soundtouchjs": "^0.3.0"
+  }
+}
