@@ -16,3 +16,43 @@ export const analysisClient = {
     return analysisRpc.call({ left, right, sampleRate: audio.sampleRate }, [left.buffer, right.buffer]);
   },
 };
+
+import type { ChoreoBody, SourceRef } from '../core/types';
+import type { SrcInfo } from '../core/layout';
+
+export type RenderRequest =
+  | { type: 'source'; key: string; left: Float32Array; right: Float32Array; sampleRate: number }
+  | { type: 'drop'; key: string }
+  | { type: 'render'; body: ChoreoBody; infos: Record<string, SrcInfo> };
+export type RenderResponse =
+  | { type: 'ok' }
+  | { type: 'audio'; left: Float32Array; right: Float32Array; missing: SourceRef[]; peakDb: number };
+
+const renderRpc = createRpc<RenderRequest, RenderResponse>(
+  () => new Worker(new URL('./render.worker.ts', import.meta.url), { type: 'module' }),
+);
+
+export const sourceKey = (r: SourceRef) => `${r.kind}:${r.id}`;
+const loaded = new Set<string>();
+
+export const renderClient = {
+  isLoaded: (r: SourceRef) => loaded.has(sourceKey(r)),
+  async setSource(r: SourceRef, audio: Audio) {
+    const left = audio.channels[0].slice(), right = audio.channels[1].slice();
+    await renderRpc.call({ type: 'source', key: sourceKey(r), left, right, sampleRate: audio.sampleRate }, [left.buffer, right.buffer]);
+    loaded.add(sourceKey(r));
+  },
+  async drop(r: SourceRef) {
+    loaded.delete(sourceKey(r));
+    await renderRpc.call({ type: 'drop', key: sourceKey(r) });
+  },
+  async render(body: ChoreoBody, infos: Record<string, SrcInfo>): Promise<{ audio: Audio; missing: SourceRef[]; peakDb: number }> {
+    const res = await renderRpc.call({ type: 'render', body: JSON.parse(JSON.stringify(body)), infos });
+    if (res.type !== 'audio') throw new Error('render failed');
+    return {
+      audio: { sampleRate: 44100, channels: [res.left, res.right], durationSec: res.left.length / 44100 },
+      missing: res.missing,
+      peakDb: res.peakDb,
+    };
+  },
+};
