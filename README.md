@@ -1,5 +1,7 @@
 # Buchnesia Musik
 
+**👉 App öffnen: https://nicolaiheller-rgb.github.io/buchnesia-musik/** (in Microsoft Edge, dann „App installieren“)
+
 Die Musikverwaltung der Buchnesia Nürnberg: Tanzmusik für **Garde**, **Schautanz** und **Tanzmariechen** sammeln, nach BPM und Session sortieren, Choreo-Musik taktgenau schneiden und als fertige MP3 für die Turnier-Website exportieren.
 
 Die App läuft komplett auf deinem Rechner. Nach dem ersten Öffnen braucht sie kein Internet mehr, und deine Musik verlässt nie deinen Computer.
