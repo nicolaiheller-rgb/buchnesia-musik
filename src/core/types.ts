@@ -67,3 +67,10 @@ export interface Library {
 export const AUDIO_EXTENSIONS = ['.mp3', '.m4a', '.aac', '.wav', '.flac', '.ogg'];
 export const DEFAULT_TEMPLATE = '{Verein} - {Kategorie} - {Choreo} {Session}';
 export const DEFAULT_CLUB = 'Buchnesia Nürnberg';
+
+/** Decoded audio, always stereo; 44100 Hz inside the app. */
+export interface Audio {
+  sampleRate: number;
+  channels: [Float32Array, Float32Array];
+  durationSec: number;
+}
