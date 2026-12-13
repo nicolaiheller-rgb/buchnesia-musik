@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Major Version</key><integer>1</integer>
+	<key>Application Version</key><string>12.13.2.3</string>
+	<key>Music Folder</key><string>file://localhost/C:/Users/Lena/Music/iTunes/iTunes%20Media/</string>
+	<key>Tracks</key>
+	<dict>
+		<key>101</key>
+		<dict>
+			<key>Track ID</key><integer>101</integer>
+			<key>Name</key><string>Alte Kameraden</string>
+			<key>Artist</key><string>Blaskapelle M&#252;ller</string>
+			<key>Album</key><string>M&#228;rsche</string>
+			<key>Genre</key><string>Marsch</string>
+			<key>Kind</key><string>MPEG-Audiodatei</string>
+			<key>Total Time</key><integer>192000</integer>
+			<key>BPM</key><integer>116</integer>
+			<key>Location</key><string>file://localhost/C:/Users/Lena/Music/iTunes/iTunes%20Media/Music/M%C3%BCller/Album/01%20Lied.mp3</string>
+		</dict>
+		<key>102</key>
+		<dict>
+			<key>Track ID</key><integer>102</integer>
+			<key>Name</key><string>Fliegerlied</string>
+			<key>Artist</key><string>Tream</string>
+			<key>Kind</key><string>Geschützte AAC-Audiodatei</string>
+			<key>Total Time</key><integer>184000</integer>
+			<key>Location</key><string>file://localhost/c:/users/lena/music/itunes/itunes%20media/Music/Tream/Fliegerlied.m4p</string>
+		</dict>
+		<key>103</key>
+		<dict>
+			<key>Track ID</key><integer>103</integer>
+			<key>Name</key><string>Externes Lied</string>
+			<key>Artist</key><string>Irgendwer</string>
+			<key>Kind</key><string>MPEG-Audiodatei</string>
+			<key>Total Time</key><integer>200000</integer>
+			<key>Comments</key><string>privat</string>
+			<key>Location</key><string>file://localhost/D:/Musik/extern.mp3</string>
+		</dict>
+		<key>104</key>
+		<dict>
+			<key>Track ID</key><integer>104</integer>
+			<key>Name</key><string>Radio Stream</string>
+			<key>Kind</key><string>Internet-Audiostream</string>
+			<key>Location</key><string>http://example.org/stream</string>
+		</dict>
+	</dict>
+	<key>Playlists</key>
+	<array>
+		<dict>
+			<key>Name</key><string>Mediathek</string>
+			<key>Master</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>103</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Musik</string>
+			<key>Distinguished Kind</key><integer>4</integer>
+			<key>Playlist Items</key><array><dict><key>Track ID</key><integer>101</integer></dict></array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Tanzen</string>
+			<key>Folder</key><true/>
+		</dict>
+		<dict>
+			<key>Name</key><string>Garde</string>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Schautanz</string>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>103</integer></dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
