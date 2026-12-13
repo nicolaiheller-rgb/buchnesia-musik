@@ -54,3 +54,12 @@ test('pieces split at source anchors and routine tempo changes', () => {
   expect(p.map(x => +(x.o1 - x.o0).toFixed(6))).toEqual([2, 2, 2.4]);     // timeline 0..8 @120, 8..12 @100
   expect(p[2].ratio).toBeCloseTo(1.75 / 2.4, 9);
 });
+
+test('tlGrid follows routine tempo changes', async () => {
+  const { tlGrid } = await import('../../src/core/timeline');
+  const { beatToSec } = await import('../../src/core/grid');
+  const c = body([], { tempoChanges: [{ atBeat: 8, bpm: 60 }] });
+  const g = tlGrid(c);
+  for (const b of [0, 4, 8, 10, 20]) expect(beatToSec(g, b)).toBeCloseTo(tlBeatToSec(c, b), 9);
+  expect(tlGrid(body([])).anchors).toBeUndefined();
+});

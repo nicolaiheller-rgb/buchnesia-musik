@@ -37,6 +37,8 @@ class AppState {
   folderName = $state('');
   library = $state<Library>(defaultLibrary());
   readOnly = $state(false);
+  /** Editor clipboard (kept across routines). */
+  clipboard = $state<import('../core/choreo-ops').Clipboard | null>(null);
   choreos = $state<ChoreoListEntry[]>([]);
   route = $state<Route>({ name: 'songs' });
   sheet = $state<Sheet | null>(null);
@@ -115,7 +117,7 @@ class AppState {
   }
 
   async refreshChoreos() {
-    if (this.dir) this.choreos = await listChoreos(this.dir);
+    if (this.dir) this.choreos = await listChoreos(this.dir, r => this.srcInfo(r));
   }
 
   /** Re-reads the folder: registers hand-copied files, marks missing ones. */

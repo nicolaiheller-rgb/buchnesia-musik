@@ -48,3 +48,13 @@ export function tlTempoAt(c: TempoBody, beat: number): number {
 export function tlChangeBeats(c: TempoBody): number[] {
   return sections(c).slice(1).map(x => x[0]);
 }
+
+/** The routine's tempo map as a beat grid over rendered audio (beat 0 at 0 s). */
+export function tlGrid(c: TempoBody): import('./types').BeatGrid {
+  const changes = tlChangeBeats(c);
+  const g: import('./types').BeatGrid = { bpm: c.targetBpm, firstBeatSec: 0, downbeat: 0, countStyle: '8' };
+  if (!changes.length) return g;
+  const last = changes[changes.length - 1];
+  g.anchors = [0, ...changes, last + 4].map(b => [b, tlBeatToSec(c, b)] as [number, number]);
+  return g;
+}

@@ -1,13 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../state.svelte';
-  import type { Audio, Choreo, ChoreoBody, SourceRef } from '../../core/types';
+  import type { Audio, Choreo, ChoreoBody, Item, SourceRef } from '../../core/types';
   import {
-    bodyOf, splitAt, deleteRange, insertClipAt, removeClip, moveClip, setTransition, setClip, setClipBounds,
-    addMarker, updateMarker, removeMarker, addEffect, removeEffect, setTargetBpm, saveVersion,
+    bodyOf, splitAt, clearRange, removeBars, copyRange, paste, itemClip, moveSelection, removeItem, trimItem,
+    updateItem, setJoin, addTrack, removeTrack, updateTrack, moveTrack, setTempoChange, removeTempoChange,
+    addMarker, updateMarker, removeMarker, saveVersion, DEFAULT_TRANSITION,
   } from '../../core/choreo-ops';
   import { createHistory } from '../../core/history';
-  import { layout, timelineBeatToSec, secToTimelineBeat } from '../../core/layout';
+  import { layout } from '../../core/layout';
+  import { tlBeatToSec, tlSecToBeat, tlTempoAt, tlGrid } from '../../core/timeline';
+  import { secToBeat } from '../../core/grid';
+  import { autoLevelDb } from '../../core/dsp/render';
   import { evaluateLength } from '../../core/limits';
   import { measuredLength } from '../../core/dsp/silence';
   import { cutSnippet, saveSnippet } from '../../core/snippets';
@@ -19,7 +23,7 @@
   import InsertSheet from './InsertSheet.svelte';
   import ExportSheet from '../choreo/ExportSheet.svelte';
   import { openChoreo, persistChoreo, renderBody } from '../choreo/service';
-  import type { Selection } from './types';
+  import type { Range, Selection } from './types';
 
   let { path }: { path: string } = $props();
   const TAG = 'editor';
@@ -31,8 +35,9 @@
   let canRedo = $state(false);
   let ppb = $state(16);
   let playhead = $state(0);
-  let range = $state<[number, number] | null>(null);
+  let range = $state<Range | null>(null);
   let sel = $state<Selection>(null);
+  let activeTrack = $state<string | null>(null);
   let rendered = $state<Audio | null>(null);
   let peakDb = $state(-Infinity);
   let rendering = $state(false);
@@ -54,17 +59,20 @@
   );
   const status = $derived(limit ? evaluateLength(lengthSec, limit) : 'none');
   const blockers = $derived(ch ? exportBlockers(ch, app.library, r => app.isMissing(r)) : []);
+  const match = $derived(app.library.settings.loudness?.match ?? true);
+  const active = $derived(ch?.tracks.find(t => t.id === activeTrack) ?? ch?.tracks[0]);
 
   onMount(() => {
     void openChoreo(path).then(c => {
       ch = c;
+      activeTrack = c.tracks[0]?.id ?? null;
       history.reset(bodyOf(c));
       scheduleRender(0);
     }).catch(e => app.toast((e as Error).message, 'error'));
     let raf = 0;
     const tick = () => {
       playing = player.playing && player.tag === TAG;
-      if (player.tag === TAG && player.playing && L) playhead = secToTimelineBeat(L, player.position());
+      if (player.tag === TAG && player.playing && ch) playhead = tlSecToBeat(ch, player.position());
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -88,8 +96,14 @@
     ch = { ...ch!, ...structuredClone(b) };
     canUndo = history.canUndo;
     canRedo = history.canRedo;
-    if (sel?.kind === 'clip' && !ch.clips.some(k => k.id === (sel as { id: string }).id)) sel = null;
-    if (sel?.kind === 'junction' && sel.index >= ch.transitions.length) sel = null;
+    const items = ch.tracks.flatMap(t => t.items);
+    if ((sel?.kind === 'item' && !items.some(i => i.id === (sel as { id: string }).id))
+      || (sel?.kind === 'join' && !items.some(i => i.id === (sel as { itemId: string }).itemId))
+      || (sel?.kind === 'marker' && !ch.markers.some(m => m.id === (sel as { id: string }).id))
+      || (sel?.kind === 'tempo' && !ch.tempoChanges.some(t => t.atBeat === (sel as { atBeat: number }).atBeat))) sel = null;
+    if (!ch.tracks.some(t => t.id === activeTrack)) activeTrack = ch.tracks[0]?.id ?? null;
+    if (range) range = { ...range, trackIds: range.trackIds.filter(id => ch!.tracks.some(t => t.id === id)) };
+    if (range && !range.trackIds.length) range = null;
     scheduleSave();
     scheduleRender();
   }
@@ -140,48 +154,122 @@
     }
   }
   function togglePlay() {
-    if (!rendered || !L) return;
+    if (!rendered || !ch) return;
     ensureLoaded();
     if (player.playing) player.pause();
-    else void player.play(timelineBeatToSec(L, playhead));
+    else void player.play(tlBeatToSec(ch, playhead));
   }
   function seek(beat: number) {
     playhead = beat;
-    if (!L) return;
-    if (player.tag === TAG) player.seek(timelineBeatToSec(L, beat));
+    if (ch && player.tag === TAG) player.seek(tlBeatToSec(ch, beat));
   }
-  function previewJunction(i: number) {
-    if (!L || !rendered) return;
-    const x = L.clips[i + 1].startBeat;
+  function previewJoin(it: Item) {
+    if (!ch || !L || !rendered) return;
+    const x = it.at;
     ensureLoaded();
-    player.setLoop(timelineBeatToSec(L, Math.max(0, x - 8)), timelineBeatToSec(L, Math.min(L.totalBeats, x + 8)));
-    void player.play(timelineBeatToSec(L, Math.max(0, x - 8)));
+    const a = tlBeatToSec(ch, Math.max(0, x - 8)), b = tlBeatToSec(ch, Math.min(L.totalBeats, x + 8));
+    player.setLoop(a, b);
+    void player.play(a);
   }
   function stopLoop() { player.clearLoop(); }
 
   // ---------- actions ----------
-  const cut = () => apply(b => splitAt(b, playhead));
-  const deleteSel = () => {
-    if (range) { apply(b => deleteRange(b, range![0], range![1])); range = null; return; }
-    if (sel?.kind === 'clip') { const id = sel.id; apply(b => removeClip(b, id)); }
-    if (sel?.kind === 'marker') { const id = sel.id; apply(b => removeMarker(b, id)); sel = null; }
-    if (sel?.kind === 'effect') { const id = sel.id; apply(b => removeEffect(b, id)); sel = null; }
-  };
+  const bar = (b: number) => Math.round(b / 4) * 4;
+  const trackOf = (itemId: string) => ch?.tracks.find(t => t.items.some(i => i.id === itemId));
+  const span = (it: Item) => it.srcEnd - it.srcStart;
+
+  /** Range, or the selected item on its own track. */
+  function selectionSpan(): Range | null {
+    if (range) return range;
+    if (sel?.kind === 'item') {
+      const t = trackOf(sel.id);
+      const it = t?.items.find(i => i.id === (sel as { id: string }).id);
+      if (t && it) return { from: it.at, to: it.at + span(it), trackIds: [t.id] };
+    }
+    return null;
+  }
+  function copy(): boolean {
+    const r = selectionSpan();
+    if (!r || !ch) return false;
+    app.clipboard = copyRange($state.snapshot(ch) as Choreo, r.trackIds, r.from, r.to);
+    app.toast(`${r.to - r.from >= 4 ? `${(r.to - r.from) / 4} Takte` : `${r.to - r.from} Schläge`} kopiert.`, 'ok');
+    return true;
+  }
+  function cutOut() {
+    const r = selectionSpan();
+    if (!r || !copy()) return;
+    apply(b => clearRange(b, r.trackIds, r.from, r.to));
+  }
+  function pasteAt(mode: 'insert' | 'overlay') {
+    const clip = app.clipboard;
+    if (!clip || !active) { app.toast('Nichts in der Zwischenablage. Erst mit Strg+C kopieren.', 'warn'); return; }
+    const at = bar(playhead);
+    apply(b => paste(b, clip, at, active.id, mode));
+    range = { from: at, to: at + clip.lengthBeats, trackIds: ch!.tracks.slice(ch!.tracks.findIndex(t => t.id === active.id)).slice(0, clip.tracks.length).map(t => t.id) };
+    sel = null;
+    app.toast(mode === 'insert' ? 'Eingefügt – alles danach ist nach hinten gerückt.' : 'Überlagert.', 'ok');
+  }
+  function split() {
+    if (!active) return;
+    const ids = range ? range.trackIds : [active.id];
+    const at = playhead;
+    apply(b => splitAt(b, ids, at));
+  }
+  function deleteSel() {
+    if (range) { const r = range; apply(b => clearRange(b, r.trackIds, r.from, r.to)); return; }
+    if (sel?.kind === 'item') { const id = sel.id; apply(b => removeItem(b, id)); }
+    else if (sel?.kind === 'marker') { const id = sel.id; apply(b => removeMarker(b, id)); }
+    else if (sel?.kind === 'tempo') { const at = sel.atBeat; apply(b => removeTempoChange(b, at)); }
+    sel = null;
+  }
+  function removeRangeBars() {
+    if (!range) return;
+    const r = range;
+    apply(b => removeBars(b, r.from, r.to));
+    range = null;
+    seek(r.from);
+  }
   function doInsert(ref: SourceRef, s: number, e: number) {
-    apply(b => insertClipAt(b, playhead, ref, s, e));
+    if (!active) return;
+    const at = bar(playhead);
+    apply(b => paste(b, itemClip(ref, s, e), at, active.id, 'insert'));
     insert = null;
+    seek(at + (e - s));
     app.toast('Eingefügt.', 'ok');
     ensureLoaded();
   }
   function doEffect(snippetId: string) {
-    apply(b => addEffect(b, { snippetId, atBeat: Math.round(playhead), gainDb: 0 }));
+    const info = app.srcInfo({ kind: 'snippet', id: snippetId });
+    if (!info || !ch) return;
+    const s = secToBeat(info.grid, 0), e = secToBeat(info.grid, info.durationSec);
+    // The effect's first beat lands on the playhead; the lead-in before it plays earlier.
+    const lead = Math.max(0, info.grid.downbeat - s) * (tlTempoAt(ch, playhead) / info.grid.bpm);
+    const at = Math.max(0, Math.round(playhead) - lead);
+    let fx = ch.tracks.find(t => t.name === 'Effekte');
+    apply(b => {
+      let out = b;
+      if (!fx) { out = addTrack(out, 'Effekte'); }
+      const target = fx?.id ?? out.tracks[out.tracks.length - 1].id;
+      return paste(out, itemClip({ kind: 'snippet', id: snippetId }, s, e, true), at, target, 'overlay');
+    });
     insert = null;
   }
   function newMarker() {
-    const at = Math.round(playhead / 4) * 4;
+    const at = bar(playhead);
     apply(b => addMarker(b, { name: `Teil ${b.markers.length + 1}`, color: COLORS[b.markers.length % COLORS.length], atBeat: at }));
     const m = ch!.markers.find(x => x.atBeat === at);
     if (m) sel = { kind: 'marker', id: m.id };
+  }
+  function tempoHere() {
+    if (!ch) return;
+    const at = bar(playhead);
+    const cur = tlTempoAt(ch, at);
+    const v = prompt(at <= 0 ? 'Grundtempo (BPM):' : `Ab Takt ${at / 4 + 1} neues Tempo (BPM):`, String(cur));
+    if (v === null) return;
+    const bpm = Number(v.replace(',', '.'));
+    if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) { app.toast('Bitte ein Tempo zwischen 40 und 240 angeben.', 'warn'); return; }
+    apply(b => setTempoChange(b, at, bpm));
+    if (at > 0) sel = { kind: 'tempo', atBeat: at };
   }
   async function version() {
     if (!ch) return;
@@ -193,35 +281,58 @@
   }
   async function rangeToSnippet() {
     if (!range || !rendered || !ch || !app.dir) return;
-    const name = prompt('Name des Schnipsels:', `${ch.name} – Takt ${range[0] / 4 + 1}–${range[1] / 4}`);
+    const name = prompt('Name des Schnipsels:', `${ch.name} – Takt ${range.from / 4 + 1}–${range.to / 4}`);
     if (!name) return;
-    const g = { bpm: ch.targetBpm, firstBeatSec: 0, downbeat: 0 as const, countStyle: '8' as const };
-    const s = cutSnippet(rendered, g, range[0] / 4, range[1] / 4);
+    const s = cutSnippet(rendered, tlGrid(ch), range.from / 4, range.to / 4);
     app.setLibrary(await saveSnippet(app.dir, app.library, { ...s, name, type: 'Marsch' }));
     app.toast(`Schnipsel „${name}“ unter Schnipsel › Marsch gespeichert.`, 'ok');
   }
-  function zoom(f: number) { ppb = Math.max(4, Math.min(48, ppb * f)); }
+  function zoom(f: number) { ppb = Math.max(2, Math.min(64, ppb * f)); }
+  function trackRemove(id: string) {
+    const t = ch?.tracks.find(x => x.id === id);
+    if (!t) return;
+    if (t.items.length && !confirm(`Spur „${t.name}“ mit ${t.items.length} Teil(en) löschen?`)) return;
+    apply(b => removeTrack(b, id));
+  }
 
   function key(e: KeyboardEvent) {
     if (!ch || app.sheet || insert || exporting) return;
     if ((e.target as HTMLElement).closest('input, select, textarea')) return;
     const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
     if (e.key === ' ') { e.preventDefault(); togglePlay(); }
-    else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
-    else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
-    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); }
-    else if (e.key.toLowerCase() === 's' && !mod) { e.preventDefault(); cut(); }
-    else if (e.key.toLowerCase() === 'm' && !mod) { e.preventDefault(); newMarker(); }
+    else if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+    else if (mod && k === 'c') { e.preventDefault(); copy(); }
+    else if (mod && k === 'x') { e.preventDefault(); cutOut(); }
+    else if (mod && k === 'v') { e.preventDefault(); pasteAt(e.shiftKey ? 'overlay' : 'insert'); }
+    else if (mod && k === 'a') { e.preventDefault(); range = { from: 0, to: L!.totalBeats, trackIds: ch.tracks.map(t => t.id) }; }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); if (e.shiftKey && range) removeRangeBars(); else deleteSel(); }
+    else if (k === 's' && !mod) { e.preventDefault(); split(); }
+    else if (k === 'm' && !mod) { e.preventDefault(); newMarker(); }
     else if (e.key === 'Escape') { sel = null; range = null; stopLoop(); }
     else if (e.key === 'Home') { seek(0); }
   }
 
-  const clipSel = $derived(sel?.kind === 'clip' && ch ? ch.clips.find(k => k.id === (sel as { id: string }).id) : undefined);
-  const clipIndex = $derived(clipSel && ch ? ch.clips.indexOf(clipSel) : -1);
+  const itemSel = $derived.by(() => {
+    if (sel?.kind !== 'item' || !ch) return undefined;
+    const id = sel.id;
+    return ch.tracks.flatMap(t => t.items).find(i => i.id === id);
+  });
+  const itemLay = $derived(itemSel && L ? L.tracks.flatMap(t => t.items).find(i => i.id === itemSel.id) : undefined);
+  const joinSel = $derived.by(() => {
+    if (sel?.kind !== 'join' || !ch) return undefined;
+    const id = sel.itemId;
+    const t = ch.tracks.find(x => x.items.some(i => i.id === id));
+    const it = t?.items.find(i => i.id === id);
+    const prev = t?.items.find(p => p !== it && !p.native && it && p.at + span(p) === it.at);
+    return it ? { it, prev } : undefined;
+  });
   const markerSel = $derived(sel?.kind === 'marker' && ch ? ch.markers.find(m => m.id === (sel as { id: string }).id) : undefined);
-  const effectSel = $derived(sel?.kind === 'effect' && ch ? ch.effects.find(m => m.id === (sel as { id: string }).id) : undefined);
-  const junction = $derived(sel?.kind === 'junction' && ch ? ch.transitions[sel.index] : undefined);
+  const tempoSel = $derived(sel?.kind === 'tempo' && ch ? ch.tempoChanges.find(t => t.atBeat === (sel as { atBeat: number }).atBeat) : undefined);
   const nameOf = (r: SourceRef) => { const e = app.entry(r); return e ? ('title' in e ? e.title : e.name) : 'Unbekannt'; };
+  const itemCount = $derived(ch ? ch.tracks.reduce((n, t) => n + t.items.length, 0) : 0);
+  const beatsText = (n: number) => (n % 4 === 0 ? `${n / 4} ${n === 4 ? 'Takt' : 'Takte'}` : `${n} Schläge`);
 </script>
 
 <svelte:window onkeydown={key} />
@@ -246,8 +357,8 @@
       </div>
       <label class="bpm">
         <span class="muted small">Tempo</span>
-        <input class="input tabular" type="number" min="60" max="200" step="0.5" value={ch.targetBpm}
-          onchange={e => { const v = Number(e.currentTarget.value); apply(b => setTargetBpm(b, v)); }} aria-label="Ziel-Tempo" />
+        <input class="input tabular" type="number" min="40" max="240" step="0.5" value={ch.targetBpm}
+          onchange={e => { const v = Number(e.currentTarget.value); apply(b => setTempoChange(b, 0, v)); }} aria-label="Ziel-Tempo" />
       </label>
       <div class="grow"></div>
       {#if rendering}<span class="spinner" title="Wird berechnet"></span>{/if}
@@ -258,15 +369,25 @@
 
     <div class="toolbar">
       <button class="btn play" onclick={togglePlay} disabled={!rendered} aria-label="Abspielen">{playing ? '❚❚' : '▶'}</button>
-      <span class="tabular pos">{mmss(timelineBeatToSec(L, playhead))} · Takt {Math.floor(playhead / 4) + 1}</span>
+      <span class="tabular pos">{mmss(tlBeatToSec(ch, playhead))} · Takt {Math.floor(playhead / 4) + 1}</span>
       <div class="sep"></div>
-      <button class="btn" onclick={cut} title="An der Abspielposition schneiden (S)">✂ Schneiden</button>
-      <button class="btn" onclick={deleteSel} disabled={!range && !sel} title="Auswahl löschen (Entf)">⌫ {range ? 'Takte löschen' : 'Löschen'}</button>
       <button class="btn" onclick={() => (insert = 'song')}>＋ Song-Teil</button>
       <button class="btn" onclick={() => (insert = 'snippet')}>＋ Schnipsel</button>
       <button class="btn" onclick={() => (insert = 'effect')}>◆ Effekt</button>
+      <div class="sep"></div>
+      <button class="btn" onclick={split} title="An der Abspielposition schneiden (S)">✂ Schneiden</button>
+      <button class="btn" onclick={copy} disabled={!range && sel?.kind !== 'item'} title="Kopieren (Strg+C)">Kopieren</button>
+      <button class="btn" onclick={cutOut} disabled={!range && sel?.kind !== 'item'} title="Ausschneiden, Lücke bleibt (Strg+X)">Ausschneiden</button>
+      <button class="btn" onclick={() => pasteAt('insert')} disabled={!app.clipboard} title="An der Abspielposition einfügen, alles danach rückt nach hinten (Strg+V)">Einfügen</button>
+      <button class="btn" onclick={() => pasteAt('overlay')} disabled={!app.clipboard} title="Über das Bestehende legen, nichts verschiebt sich (Strg+Umschalt+V)">Überlagern</button>
+      <button class="btn" onclick={deleteSel} disabled={!range && !sel} title="Auswahl leeren, Lücke bleibt (Entf)">⌫ {range ? 'Leeren' : 'Löschen'}</button>
+      {#if range}
+        <button class="btn" onclick={removeRangeBars} title="Takte auf allen Spuren entfernen und Lücke schließen (Umschalt+Entf)">Takte entfernen</button>
+        <button class="btn" onclick={rangeToSnippet}>Als Schnipsel speichern</button>
+      {/if}
+      <div class="sep"></div>
       <button class="btn" onclick={newMarker} title="Abschnitt markieren (M)">⚑ Marker</button>
-      {#if range}<button class="btn" onclick={rangeToSnippet}>Als Schnipsel speichern</button>{/if}
+      <button class="btn" onclick={tempoHere} title="Tempowechsel ab diesem Takt">♩ Tempo ab hier</button>
       <div class="sep"></div>
       <button class="btn icon" onclick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)">⟲</button>
       <button class="btn icon" onclick={redo} disabled={!canRedo} title="Wiederholen (Strg+Y)">⟳</button>
@@ -275,57 +396,89 @@
       <button class="btn icon" onclick={() => zoom(1.3)} aria-label="Vergrößern">＋</button>
     </div>
 
-    <Timeline {ch} {L} {ppb} {playhead} {range} {sel}
-      onseek={seek} onrange={r => (range = r)} onselect={s => { sel = s; range = null; }}
-      onzoom={f => zoom(f)} />
+    <Timeline {ch} {L} {ppb} {playhead} {range} {sel} activeTrack={active?.id ?? null}
+      onseek={seek} onrange={r => { range = r; if (r) sel = null; }} onselect={s => { sel = s; range = null; }}
+      onactive={id => (activeTrack = id)} onzoom={f => zoom(f)}
+      onmove={(ids, from, to, db, dt) => {
+        apply(b => moveSelection(b, ids, from, to, db, dt));
+        if (range) {
+          const first = ch!.tracks.findIndex(t => ids.includes(t.id)) + dt;
+          range = { from: Math.max(0, from + db), to: Math.max(0, from + db) + (to - from), trackIds: ch!.tracks.slice(Math.max(0, first), Math.max(0, first) + ids.length).map(t => t.id) };
+        }
+      }}
+      ontrim={(id, edge, to) => apply(b => trimItem(b, id, edge, to))}
+      ontrack={(id, patch) => apply(b => updateTrack(b, id, patch))}
+      ontrackmove={(id, to) => apply(b => moveTrack(b, id, to))}
+      ontrackremove={trackRemove}
+      onaddtrack={() => { apply(b => addTrack(b)); activeTrack = ch!.tracks[ch!.tracks.length - 1].id; }} />
 
     <section class="inspector">
-      {#if clipSel}
-        {@const lay = L.clips[clipIndex]}
+      {#if itemSel && itemLay}
+        {@const info = app.srcInfo(itemSel.source)}
+        {@const auto = autoLevelDb(info, match)}
+        {@const t = trackOf(itemSel.id)}
         <div class="insp">
-          <div class="head"><b>{nameOf(clipSel.source)}</b>
-            <span class="muted small">{clipSel.source.kind === 'snippet' ? 'Schnipsel' : 'Song'} · {bpmText(app.srcInfo(clipSel.source)?.grid.bpm)} BPM → {bpmText(clipSel.keepTempo ? app.srcInfo(clipSel.source)?.grid.bpm : ch.targetBpm)} BPM
-              {#if lay.warnStretch}<span class="pill warn">starke Tempo-Änderung ({Math.round((lay.ratio - 1) * 100)} %)</span>{/if}</span></div>
+          <div class="head"><b>{itemSel.native ? '◆ ' : ''}{nameOf(itemSel.source)}</b>
+            <span class="muted small">{itemSel.source.kind === 'snippet' ? 'Schnipsel' : 'Song'} · Spur {t?.name} ·
+              {#if itemSel.native}Originaltempo ({bpmText(info?.grid.bpm)} BPM){:else}{bpmText(info?.grid.bpm)} BPM → {bpmText(tlTempoAt(ch, itemSel.at))} BPM{/if}
+              {#if itemLay.warnStretch}<span class="pill warn">starke Tempo-Änderung</span>{/if}</span></div>
           <div class="controls">
-            <div class="group"><span class="muted small">Anfang</span>
-              <button class="btn icon" onclick={() => apply(b => setClipBounds(b, clipSel.id, clipSel.startBeat - 4, clipSel.endBeat))}>−</button>
-              <button class="btn icon" onclick={() => apply(b => setClipBounds(b, clipSel.id, clipSel.startBeat + 4, clipSel.endBeat))} disabled={clipSel.endBeat - clipSel.startBeat <= 4}>+</button>
-              <span class="muted small">Ende</span>
-              <button class="btn icon" onclick={() => apply(b => setClipBounds(b, clipSel.id, clipSel.startBeat, clipSel.endBeat - 4))} disabled={clipSel.endBeat - clipSel.startBeat <= 4}>−</button>
-              <button class="btn icon" onclick={() => apply(b => setClipBounds(b, clipSel.id, clipSel.startBeat, clipSel.endBeat + 4))}>+</button>
-              <span class="muted small tabular">{(clipSel.endBeat - clipSel.startBeat) / 4} Takte</span>
-            </div>
-            <label class="check"><input type="checkbox" checked={clipSel.keepTempo} onchange={e => { const v = e.currentTarget.checked; apply(b => setClip(b, clipSel.id, { keepTempo: v })); }} /> Tempo beibehalten</label>
+            {#if !itemSel.native}
+              <div class="group"><span class="muted small">Anfang</span>
+                <button class="btn icon" onclick={() => apply(b => trimItem(b, itemSel.id, 'start', itemSel.at - 4))} disabled={itemSel.at < 4}>−</button>
+                <button class="btn icon" onclick={() => apply(b => trimItem(b, itemSel.id, 'start', itemSel.at + 4))} disabled={span(itemSel) <= 4}>+</button>
+                <span class="muted small">Ende</span>
+                <button class="btn icon" onclick={() => apply(b => trimItem(b, itemSel.id, 'end', itemSel.at + span(itemSel) - 4))} disabled={span(itemSel) <= 4}>−</button>
+                <button class="btn icon" onclick={() => apply(b => trimItem(b, itemSel.id, 'end', itemSel.at + span(itemSel) + 4))}>+</button>
+                <span class="muted small tabular">{beatsText(span(itemSel))}</span>
+              </div>
+            {/if}
             <label class="group"><span class="muted small">Lautstärke</span>
-              <input type="range" min="-12" max="6" step="1" value={clipSel.gainDb} onchange={e => { const v = Number(e.currentTarget.value); apply(b => setClip(b, clipSel.id, { gainDb: v })); }} />
-              <span class="tabular small">{clipSel.gainDb > 0 ? '+' : ''}{clipSel.gainDb} dB</span></label>
-            <div class="group">
-              <button class="btn icon" onclick={() => apply(b => moveClip(b, clipSel.id, clipIndex - 1))} disabled={clipIndex === 0} title="Nach vorne">◀</button>
-              <button class="btn icon" onclick={() => apply(b => moveClip(b, clipSel.id, clipIndex + 1))} disabled={clipIndex === ch.clips.length - 1} title="Nach hinten">▶</button>
-              <button class="btn danger" onclick={() => apply(b => removeClip(b, clipSel.id))}>Entfernen</button>
+              <input type="range" min="-18" max="6" step="1" value={itemSel.gainDb} onchange={e => { const v = Number(e.currentTarget.value); apply(b => updateItem(b, itemSel.id, { gainDb: v })); }} />
+              <span class="tabular small">{itemSel.gainDb > 0 ? '+' : ''}{itemSel.gainDb} dB</span>
+              {#if auto !== 0}<span class="pill" title="Automatisch angeglichen (Einstellungen › Lautstärke)">auto {auto > 0 ? '+' : ''}{auto.toFixed(1)} dB</span>{/if}
+            </label>
+            <div class="group"><span class="muted small">Einblenden</span>
+              {#each [0, 1, 2, 4, 8] as n}<button class="chip" class:on={itemSel.fadeIn === n} onclick={() => apply(b => updateItem(b, itemSel.id, { fadeIn: n }))}>{n || 'aus'}</button>{/each}
             </div>
+            <div class="group"><span class="muted small">Ausblenden</span>
+              {#each [0, 1, 2, 4, 8] as n}<button class="chip" class:on={itemSel.fadeOut === n} onclick={() => apply(b => updateItem(b, itemSel.id, { fadeOut: n }))}>{n || 'aus'}</button>{/each}
+            </div>
+            <label class="check" title="Spielt in seiner eigenen Geschwindigkeit, z. B. für Effekte und Sprache"><input type="checkbox" checked={itemSel.native} onchange={e => { const v = e.currentTarget.checked; apply(b => updateItem(b, itemSel.id, { native: v })); }} /> Originaltempo</label>
+            <button class="btn danger" onclick={() => { apply(b => removeItem(b, itemSel.id)); sel = null; }}>Entfernen</button>
           </div>
         </div>
-      {:else if junction && sel?.kind === 'junction'}
-        {@const i = sel.index}
+      {:else if joinSel}
+        {@const it = joinSel.it}
         <div class="insp">
-          <div class="head"><b>Übergang</b><span class="muted small">{nameOf(ch.clips[i].source)} → {nameOf(ch.clips[i + 1].source)}</span></div>
+          <div class="head"><b>Übergang</b><span class="muted small">{joinSel.prev ? nameOf(joinSel.prev.source) : '…'} → {nameOf(it.source)} · Takt {it.at / 4 + 1}</span></div>
           <div class="controls">
             <div class="group">
-              <button class="chip" class:on={junction.type === 'crossfade'} onclick={() => apply(b => setTransition(b, i, { type: 'crossfade', beats: junction.beats || 4 }))}>Beat-Überblendung</button>
-              <button class="chip" class:on={junction.type === 'cut'} onclick={() => apply(b => setTransition(b, i, { type: 'cut', beats: 0 }))}>Harter Schnitt auf die Eins</button>
+              <button class="chip" class:on={it.join.type === 'crossfade'} onclick={() => apply(b => setJoin(b, it.id, { type: 'crossfade', beats: it.join.beats || DEFAULT_TRANSITION.beats }))}>Beat-Überblendung</button>
+              <button class="chip" class:on={it.join.type === 'cut'} onclick={() => apply(b => setJoin(b, it.id, { type: 'cut', beats: 0 }))}>Harter Schnitt auf die Eins</button>
             </div>
-            {#if junction.type === 'crossfade'}
+            {#if it.join.type === 'crossfade'}
               <div class="group"><span class="muted small">Länge</span>
                 {#each [1, 2, 4, 8, 16] as n}
-                  <button class="chip" class:on={junction.beats === n} onclick={() => apply(b => setTransition(b, i, { type: 'crossfade', beats: n }))}>{n} {n === 1 ? 'Schlag' : 'Schläge'}</button>
+                  <button class="chip" class:on={it.join.beats === n} onclick={() => apply(b => setJoin(b, it.id, { type: 'crossfade', beats: n }))}>{n} {n === 1 ? 'Schlag' : 'Schläge'}</button>
                 {/each}
               </div>
             {/if}
             <div class="group">
-              <button class="btn" onclick={() => previewJunction(i)}>▶ Vorhören (Schleife)</button>
+              <button class="btn" onclick={() => previewJoin(it)}>▶ Vorhören (Schleife)</button>
               {#if player.looping}<button class="btn ghost" onclick={stopLoop}>Schleife aus</button>{/if}
             </div>
+          </div>
+        </div>
+      {:else if tempoSel}
+        <div class="insp">
+          <div class="head"><b>Tempowechsel</b><span class="muted small">ab Takt {tempoSel.atBeat / 4 + 1} · vorher {bpmText(tlTempoAt(ch, tempoSel.atBeat - 0.001))} BPM</span></div>
+          <div class="controls">
+            <label class="group"><span class="muted small">Neues Tempo</span>
+              <input class="input tabular narrow" type="number" min="40" max="240" step="0.5" value={tempoSel.bpm} aria-label="Tempo ab hier"
+                onchange={e => { const v = Number(e.currentTarget.value); const at = tempoSel.atBeat; apply(b => setTempoChange(b, at, v)); }} /> BPM</label>
+            <span class="muted small">Alles ab hier wird in diesem Tempo abgespielt – der Takt bleibt erhalten.</span>
+            <button class="btn danger" onclick={() => { const at = tempoSel.atBeat; apply(b => removeTempoChange(b, at)); sel = null; }}>Entfernen</button>
           </div>
         </div>
       {:else if markerSel}
@@ -344,26 +497,20 @@
             <button class="btn danger" onclick={() => { apply(b => removeMarker(b, markerSel.id)); sel = null; }}>Entfernen</button>
           </div>
         </div>
-      {:else if effectSel}
+      {:else if range}
         <div class="insp">
-          <div class="head"><b>◆ {app.library.snippets.find(s => s.id === effectSel.snippetId)?.name ?? 'Effekt'}</b><span class="muted small">auf Schlag {effectSel.atBeat + 1}</span></div>
-          <div class="controls">
-            <label class="group"><span class="muted small">Lautstärke</span>
-              <input type="range" min="-18" max="6" step="1" value={effectSel.gainDb}
-                onchange={e => { const v = Number(e.currentTarget.value); apply(b => ({ ...b, effects: b.effects.map(x => (x.id === effectSel.id ? { ...x, gainDb: v } : x)) })); }} />
-              <span class="tabular small">{effectSel.gainDb} dB</span></label>
-            <button class="btn danger" onclick={() => { apply(b => removeEffect(b, effectSel.id)); sel = null; }}>Entfernen</button>
-          </div>
+          <div class="head"><b>Auswahl</b><span class="muted small">Takt {range.from / 4 + 1}–{range.to / 4} · {beatsText(range.to - range.from)} · {range.trackIds.length} {range.trackIds.length === 1 ? 'Spur' : 'Spuren'}</span></div>
+          <span class="muted small">Ziehen verschiebt die Auswahl – auch auf eine andere Spur. Strg+C kopiert, Strg+X schneidet aus (Lücke bleibt), Strg+V fügt an der Abspielposition ein und schiebt alles danach nach hinten. „Takte entfernen“ schließt die Lücke auf allen Spuren.</span>
         </div>
       {:else}
         <div class="insp">
-          <div class="head"><b>Choreo</b><span class="muted small">{ch.clips.length} Teile · {L.totalBeats / 4} Takte · {L.totalBeats / 8} Achter</span></div>
+          <div class="head"><b>Choreo</b><span class="muted small">{itemCount} Teile · {ch.tracks.length} {ch.tracks.length === 1 ? 'Spur' : 'Spuren'} · {Math.round(L.totalBeats / 4)} Takte · {Math.round(L.totalBeats / 8)} Achter</span></div>
           <div class="controls">
             <div class="group"><span class="muted small">Zählung beginnt mit</span>
               <button class="chip" class:on={ch.countOffset === 0} onclick={() => apply(b => ({ ...b, countOffset: 0 }))}>1</button>
               <button class="chip" class:on={ch.countOffset === 4} onclick={() => apply(b => ({ ...b, countOffset: 4 }))}>5 (Auftakt)</button>
             </div>
-            <span class="muted small">Tipps: Leertaste = Abspielen · S = Schneiden · M = Marker · Entf = Löschen · Auf der Takt-Leiste ziehen = Takte auswählen · Strg+Mausrad = Zoom</span>
+            <span class="muted small">Tipps: Leertaste = Abspielen · S = Schneiden · M = Marker · Auf den Spuren ziehen = Bereich auswählen · Teile mit der Maus auf andere Spuren ziehen · Strg+C / Strg+X / Strg+V · Strg+Mausrad = Zoom · Alt = auf Schläge statt Takte einrasten</span>
           </div>
         </div>
       {/if}
@@ -371,7 +518,7 @@
   </div>
 
   {#if insert}
-    <InsertSheet mode={insert} targetBpm={ch.targetBpm} onclose={() => (insert = null)} oninsert={doInsert} oneffect={doEffect} />
+    <InsertSheet mode={insert} targetBpm={tlTempoAt(ch, playhead)} onclose={() => (insert = null)} oninsert={doInsert} oneffect={doEffect} />
   {/if}
   {#if exporting}<ExportSheet choreo={ch} onclose={() => (exporting = false)} />{/if}
 {:else}
@@ -404,4 +551,5 @@
   .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
   .swatch.on { border-color: var(--text); }
   .danger { color: var(--bad); }
+  .narrow { width: 80px; height: 30px; }
 </style>

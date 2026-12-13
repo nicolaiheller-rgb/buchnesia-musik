@@ -70,11 +70,11 @@
           <span class="tabular">{bpmText(ch.targetBpm)} BPM</span>
         </div>
         <div class="buttons">
-          <button class="btn large light" onclick={playAll} disabled={!ch.clips.length || rendering}>
+          <button class="btn large light" onclick={playAll} disabled={!usedSources(ch).length || rendering}>
             {#if rendering}<span class="spinner"></span>{:else}▶{/if} Abspielen
           </button>
           <button class="btn large glass" onclick={() => (app.route = { name: 'editor', path })}>✎ Bearbeiten</button>
-          <button class="btn large glass" onclick={() => (exporting = true)} disabled={!ch.clips.length}>⤓ Exportieren</button>
+          <button class="btn large glass" onclick={() => (exporting = true)} disabled={!usedSources(ch).length}>⤓ Exportieren</button>
         </div>
       </div>
     </section>
@@ -114,10 +114,6 @@
           {@const e = app.entry(r)}
           <div class="src">{e ? ('title' in e ? e.title : `✂ ${e.name}`) : 'Unbekannte Quelle'}
             {#if app.isMissing(r)}<span class="pill bad">Datei fehlt</span>{/if}</div>
-        {/each}
-        {#each ch.effects.map(x => x.snippetId).filter((x, i, a) => a.indexOf(x) === i) as id}
-          {@const e = app.library.snippets.find(s => s.id === id)}
-          <div class="src">◆ {e?.name ?? 'Effekt'}</div>
         {/each}
       </div>
     </section>
