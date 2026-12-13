@@ -47,7 +47,7 @@ export const renderClient = {
     await renderRpc.call({ type: 'drop', key: sourceKey(r) });
   },
   async render(body: ChoreoBody, infos: Record<string, SrcInfo>): Promise<{ audio: Audio; missing: SourceRef[]; peakDb: number }> {
-    const res = await renderRpc.call({ type: 'render', body: JSON.parse(JSON.stringify(body)), infos });
+    const res = await renderRpc.call({ type: 'render', body: plain(body), infos: plain(infos) });
     if (res.type !== 'audio') throw new Error('render failed');
     return {
       audio: { sampleRate: 44100, channels: [res.left, res.right], durationSec: res.left.length / 44100 },
@@ -66,6 +66,11 @@ const mp3Rpc = createRpc<{ left: Float32Array; right: Float32Array; sampleRate: 
 export const mp3Client = {
   encode(audio: Audio, tags: Mp3Tags): Promise<Uint8Array> {
     const left = audio.channels[0].slice(), right = audio.channels[1].slice();
-    return mp3Rpc.call({ left, right, sampleRate: audio.sampleRate, tags }, [left.buffer, right.buffer]);
+    return mp3Rpc.call({ left, right, sampleRate: audio.sampleRate, tags: plain(tags) }, [left.buffer, right.buffer]);
   },
 };
+
+/** Workers cannot receive Svelte state proxies; send a plain structured copy. */
+function plain<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v));
+}

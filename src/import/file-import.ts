@@ -128,3 +128,31 @@ export async function commitImport(dir: Dir, lib: Library, picks: ImportPick[]):
   }
   return next;
 }
+
+/** Registers files that were copied into the music folder by hand (no copy is made). */
+export async function adoptFiles(dir: Dir, lib: Library, paths: string[]): Promise<{ library: Library; failed: string[] }> {
+  const failed: string[] = [];
+  const next: Library = { ...lib, songs: [...lib.songs], snippets: [...lib.snippets] };
+  const now = new Date().toISOString();
+  for (const path of paths) {
+    const bytes = await dir.readBytes(path);
+    if (!bytes) { failed.push(path); continue; }
+    const [c] = await prepareImport([{ name: path.split('/').pop()!, bytes }], next);
+    if (c.rejected) { failed.push(path); continue; }
+    const used = new Set([...next.songs.map(s => s.id), ...next.snippets.map(s => s.id)]);
+    const id = used.has(c.id) ? freeId(next, c.id) : c.id;
+    const m = /^Schnipsel\/([^/]+)\//.exec(path);
+    if (m) {
+      next.snippets.push({
+        id, file: path, name: c.title, type: m[1] as SnippetType, lengthBars: 0, durationSec: c.durationSec,
+        analysis: 'pending', needsCheck: false,
+      });
+    } else {
+      next.songs.push({
+        id, file: path, title: c.title, artist: c.artist, durationSec: c.durationSec, categories: [],
+        analysis: 'pending', needsCheck: false, notes: '', rating: 0, addedAt: now,
+      });
+    }
+  }
+  return { library: next, failed };
+}
