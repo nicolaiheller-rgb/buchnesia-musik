@@ -150,6 +150,12 @@ test('full flow: import, analyse, grid, snippet, routine, edit, export, limits, 
   await page.getByRole('button', { name: /Einstellungen/ }).click();
   await page.getByLabel('Garde Maximum').fill('0:05');
   await page.getByLabel('Garde Maximum').press('Tab');
+  const tpl = page.getByLabel('Dateiname');
+  await tpl.fill('{Choreo} {Version}');
+  await tpl.press('Tab');
+  await expect(page.locator('.preview')).toHaveText(/^Gardetanz( v\d+)?\.mp3$/);
+  await page.getByRole('button', { name: 'Standard' }).click();
+  await expect(page.locator('.preview')).toHaveText('Buchnesia Nürnberg - Garde - Gardetanz 2026-27.mp3');
   await page.getByRole('button', { name: /Garde/ }).first().click();
   await page.getByRole('button', { name: /Gardetanz/ }).click();
   await page.getByRole('button', { name: '✎ Bearbeiten' }).click();
