@@ -83,3 +83,26 @@ export function drumLoop(bpm: number, seconds: number, offsetSec = 0, sampleRate
   for (let i = 0; i < n; i++) ch[i] += 0.03 * rnd();
   return { sampleRate, channels: [ch, ch.slice()], durationSec: n / sampleRate };
 }
+
+/** Clicks at the given times (seconds), same click sound as clickTrack (accent every 4th). */
+export function clicksAt(times: number[], seconds: number, sampleRate = 44100): Audio {
+  const n = Math.round(seconds * sampleRate);
+  const ch = new Float32Array(n);
+  const len = Math.round(0.03 * sampleRate);
+  times.forEach((t, k) => {
+    const start = Math.round(t * sampleRate);
+    for (let i = 0; i < len && start + i < n; i++) {
+      let v = 0.4 * Math.exp(-i / (0.004 * sampleRate)) * Math.sin((2 * Math.PI * 1000 * i) / sampleRate);
+      if (k % 4 === 0) v += 0.8 * Math.exp(-i / (0.02 * sampleRate)) * Math.sin((2 * Math.PI * 60 * i) / sampleRate);
+      ch[start + i] += v;
+    }
+  });
+  return { sampleRate, channels: [ch, ch.slice()], durationSec: n / sampleRate };
+}
+
+/** Beat times for a tempo that jumps from bpmA to bpmB at `atSec`. */
+export function jumpTimes(bpmA: number, bpmB: number, atSec: number, seconds: number, offsetSec = 0.25): number[] {
+  const out: number[] = [];
+  for (let t = offsetSec; t < seconds - 0.05; ) { out.push(t); t += 60 / (t < atSec ? bpmA : bpmB); }
+  return out;
+}

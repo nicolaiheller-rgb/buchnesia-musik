@@ -218,9 +218,12 @@ class AppState {
     this.analysing = true;
     try {
       for (;;) {
+        // full analysis for new items; loudness only for items analysed before loudness existed
+        const todo = (s: { analysis: string; lufs?: number; file: string }) =>
+          !this.missing.includes(s.file) && (s.analysis === 'pending' || (s.analysis === 'done' && s.lufs === undefined));
         const pending: SourceRef[] = [
-          ...this.library.songs.filter(s => s.analysis === 'pending' && !this.missing.includes(s.file)).map(s => ({ kind: 'song' as const, id: s.id })),
-          ...this.library.snippets.filter(s => s.analysis === 'pending' && !this.missing.includes(s.file)).map(s => ({ kind: 'snippet' as const, id: s.id })),
+          ...this.library.songs.filter(todo).map(s => ({ kind: 'song' as const, id: s.id })),
+          ...this.library.snippets.filter(todo).map(s => ({ kind: 'snippet' as const, id: s.id })),
         ];
         if (!pending.length) break;
         this.analysis = { done: this.analysis.done, total: this.analysis.done + pending.length };
@@ -238,6 +241,14 @@ class AppState {
     try {
       const audio = await this.loadAudio(ref);
       const r = await analysisClient.run(audio);
+      const lufs = Number.isFinite(r.lufs) ? Math.round(r.lufs * 10) / 10 : -70;
+      const entry = ref.kind === 'song' ? this.library.songs.find(x => x.id === ref.id) : this.library.snippets.find(x => x.id === ref.id);
+      if (entry && entry.analysis === 'done') {
+        // already analysed (grid may be hand-corrected): only add the loudness
+        if (ref.kind === 'song') this.updateSong(ref.id, { lufs });
+        else this.updateSnippet(ref.id, { lufs });
+        return;
+      }
       await this.dir!.writeBytes(`.cache/${ref.id}.peaks`, new Uint8Array(r.peaks.buffer));
       this.peaksCache.set(ref.id, r.peaks);
       if (ref.kind === 'song') {
@@ -248,14 +259,20 @@ class AppState {
           const close = (x: number) => Math.abs(x - b) <= 2;
           if (!close(h) && !close(h * 2) && !close(h / 2)) needsCheck = true;
         }
-        this.updateSong(ref.id, { grid: r.grid, needsCheck, durationSec: r.durationSec, analysis: 'done' });
+        this.updateSong(ref.id, { grid: r.grid, needsCheck, durationSec: r.durationSec, analysis: 'done', tempoVaries: r.tempoVaries, lufs });
       } else {
         this.updateSnippet(ref.id, {
-          grid: r.grid, needsCheck: r.needsCheck, durationSec: r.durationSec, analysis: 'done',
+          grid: r.grid, needsCheck: r.needsCheck, durationSec: r.durationSec, analysis: 'done', lufs,
           lengthBars: snippetBars(r.grid, r.durationSec),
         });
       }
     } catch (e) {
+      const was = ref.kind === 'song' ? this.library.songs.find(x => x.id === ref.id) : this.library.snippets.find(x => x.id === ref.id);
+      if (was?.analysis === 'done') {
+        // loudness pass failed: mark as measured (unknown) so the queue does not retry forever
+        if (ref.kind === 'song') this.updateSong(ref.id, { lufs: -70 }); else this.updateSnippet(ref.id, { lufs: -70 });
+        return;
+      }
       if (ref.kind === 'song') this.updateSong(ref.id, { analysis: 'failed', needsCheck: true });
       else this.updateSnippet(ref.id, { analysis: 'failed', needsCheck: true });
       this.toast(`Analyse fehlgeschlagen: ${(e as Error).message}`, 'warn');
