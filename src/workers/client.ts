@@ -56,3 +56,16 @@ export const renderClient = {
     };
   },
 };
+
+import type { Mp3Tags } from '../export/mp3';
+
+const mp3Rpc = createRpc<{ left: Float32Array; right: Float32Array; sampleRate: number; tags: Mp3Tags }, Uint8Array>(
+  () => new Worker(new URL('./mp3.worker.ts', import.meta.url), { type: 'module' }),
+);
+
+export const mp3Client = {
+  encode(audio: Audio, tags: Mp3Tags): Promise<Uint8Array> {
+    const left = audio.channels[0].slice(), right = audio.channels[1].slice();
+    return mp3Rpc.call({ left, right, sampleRate: audio.sampleRate, tags }, [left.buffer, right.buffer]);
+  },
+};
