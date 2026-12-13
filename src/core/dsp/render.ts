@@ -1,21 +1,26 @@
-import type { Audio, ChoreoBody, SourceRef } from '../types';
+import type { Audio, ChoreoBody, Item, SourceRef } from '../types';
 import { beatToSec } from '../grid';
-import { layout, timelineBeatToSec, type SrcLookup } from '../layout';
+import { audibleTracks, layout, pieces, type SrcInfo, type SrcLookup } from '../layout';
+import { tlBeatToSec, tlTempoAt } from '../timeline';
 import { stretch } from './stretch';
 
 export const SR = 44100;
-const CUT_SEC = 0.01;       // hard cut = 10 ms linear crossfade centred on the junction
+const CUT_SEC = 0.01;        // hard cut / internal piece join = 10 ms linear crossfade centred on the join
 const END_FADE_SEC = 0.02;
-const EDGE_FADE_SEC = 0.005; // de-click where a clip reaches the start or end of its file
+const EDGE_FADE_SEC = 0.005; // de-click where a segment reaches the start or end of its file
+/** Loudness every part is leveled to when matching is on (LUFS), and the largest correction. */
+export const PART_REFERENCE_LUFS = -16;
+const MAX_LEVEL_DB = 12;
 
 export interface RenderResult { audio: Audio; missing: SourceRef[]; peakDb: number }
-export interface RenderOptions { cache?: Map<string, [Float32Array, Float32Array]> }
+export interface RenderOptions { cache?: Map<string, [Float32Array, Float32Array]>; match?: boolean }
 
-/** Width (output seconds) and shape of the fade at junction i. */
-function junction(c: ChoreoBody, i: number): { w: number; shape: 'power' | 'linear' } {
-  const t = c.transitions[i];
-  if (!t || t.type === 'cut' || t.beats <= 0) return { w: CUT_SEC, shape: 'linear' };
-  return { w: (t.beats * 60) / c.targetBpm, shape: 'power' };
+type Fade = { w: number; shape: 'power' | 'linear' } | null;
+
+/** Automatic level correction for a source (dB). Unknown loudness (≤ -69) is left alone. */
+export function autoLevelDb(info: SrcInfo | undefined, match: boolean): number {
+  if (!match || !info || info.lufs === undefined || info.lufs <= -69) return 0;
+  return Math.max(-MAX_LEVEL_DB, Math.min(MAX_LEVEL_DB, PART_REFERENCE_LUFS - info.lufs));
 }
 
 function slice(src: Float32Array, start: number, len: number): Float32Array {
@@ -25,55 +30,45 @@ function slice(src: Float32Array, start: number, len: number): Float32Array {
   return out;
 }
 
-/** Renders the routine's edit list to stereo audio at 44.1 kHz. */
-export function render(
-  c: ChoreoBody,
-  getAudio: (r: SourceRef) => Audio | undefined,
-  srcInfo: SrcLookup,
-  opts: RenderOptions = {},
-): RenderResult {
+/** Renders the routine to stereo audio at 44.1 kHz: every audible track, every item, summed. */
+export function render(c: ChoreoBody, getAudio: (r: SourceRef) => Audio | undefined, srcInfo: SrcLookup, opts: RenderOptions = {}): RenderResult {
   const L = layout(c, srcInfo);
-  const total = Math.round(L.totalSec * SR);
+  const total = Math.max(0, Math.round(L.totalSec * SR));
   const out: [Float32Array, Float32Array] = [new Float32Array(total), new Float32Array(total)];
   const missing: SourceRef[] = [];
+  const noteMissing = (r: SourceRef) => { if (!missing.some(m => m.kind === r.kind && m.id === r.id)) missing.push({ ...r }); };
+  const match = opts.match ?? false;
 
-  c.clips.forEach((k, i) => {
-    const lay = L.clips[i];
-    const info = srcInfo(k.source);
-    const audio = getAudio(k.source);
-    if (!info || info.missing || !audio) {
-      if (!missing.some(m => m.kind === k.source.kind && m.id === k.source.id)) missing.push({ ...k.source });
-      return;
-    }
-    const before = i > 0 ? junction(c, i - 1) : null;
-    const after = i < c.clips.length - 1 ? junction(c, i) : null;
-    const hb = before ? before.w / 2 : 0;
-    const ha = after ? after.w / 2 : 0;
-    // Source segment including handles (handles measured in output seconds × ratio).
-    const s0 = beatToSec(info.grid, k.startBeat) - hb * lay.ratio;
-    const s1 = beatToSec(info.grid, k.endBeat) + ha * lay.ratio;
-    const startSample = Math.round(s0 * SR);
-    const len = Math.max(1, Math.round((s1 - s0) * SR));
-    const key = `${k.source.kind}:${k.source.id}:${k.startBeat}:${k.endBeat}:${lay.ratio.toFixed(5)}:${hb.toFixed(4)}:${ha.toFixed(4)}`;
-    let seg = opts.cache?.get(key);
+  const joinFade = (it: Item): Fade => {
+    const t = it.join;
+    if (!t || t.type === 'cut' || t.beats <= 0) return { w: CUT_SEC, shape: 'linear' };
+    return { w: (t.beats * 60) / tlTempoAt(c, it.at), shape: 'power' };
+  };
+
+  /** Mixes one source segment [s0, s1] (source seconds), stretched to start at output second o0. */
+  function mix(audio: Audio, key: string, s0: number, s1: number, ratio: number, o0: number, before: Fade, after: Fade, gain: number, env: (t: number) => number) {
+    const hb = before ? before.w / 2 : 0, ha = after ? after.w / 2 : 0;
+    const a0 = s0 - hb * ratio, a1 = s1 + ha * ratio;
+    const startSample = Math.round(a0 * SR);
+    const len = Math.max(1, Math.round((a1 - a0) * SR));
+    const k = `${key}:${startSample}:${len}:${ratio.toFixed(6)}`;
+    let seg = opts.cache?.get(k);
     if (!seg) {
       const raw: [Float32Array, Float32Array] = [slice(audio.channels[0], startSample, len), slice(audio.channels[1], startSample, len)];
-      seg = stretch(raw, lay.ratio);
-      opts.cache?.set(key, seg);
+      seg = ratio === 1 ? raw : stretch(raw, ratio);
+      opts.cache?.set(k, seg);
     }
-    const gain = Math.pow(10, k.gainDb / 20);
-    const outStart = Math.round((lay.startSec - hb) * SR);
-    const fadeInEnd = Math.round(2 * hb * SR);                // samples into the segment
+    const outStart = Math.round((o0 - hb) * SR);
+    const fadeInEnd = Math.round(2 * hb * SR);
     const fadeOutStart = seg[0].length - Math.round(2 * ha * SR);
-    // Where real source audio begins/ends inside the segment (handles may reach past the file edges).
-    const edgeIn = startSample < 0 ? Math.round(-startSample / lay.ratio) : -1;
+    const edgeIn = startSample < 0 ? Math.round(-startSample / ratio) : -1;
     const srcEnd = audio.channels[0].length - startSample;
-    const edgeOut = srcEnd < len ? Math.round(srcEnd / lay.ratio) : -1;
+    const edgeOut = srcEnd < len ? Math.round(srcEnd / ratio) : -1;
     const edge = Math.round(EDGE_FADE_SEC * SR);
     for (let j = 0; j < seg[0].length; j++) {
       const o = outStart + j;
       if (o < 0 || o >= total) continue;
-      let g = gain;
+      let g = gain * env(o / SR);
       if (before && j < fadeInEnd) {
         const x = j / fadeInEnd;
         g *= before.shape === 'power' ? Math.sin((Math.PI / 2) * x) : x;
@@ -87,26 +82,41 @@ export function render(
       out[0][o] += seg[0][j] * g;
       out[1][o] += seg[1][j] * g;
     }
-  });
+  }
 
-  for (const e of c.effects) {
-    const ref: SourceRef = { kind: 'snippet', id: e.snippetId };
-    const audio = getAudio(ref);
-    const info = srcInfo(ref);
-    if (!audio) {
-      if (!missing.some(m => m.kind === 'snippet' && m.id === e.snippetId)) missing.push(ref);
-      continue;
-    }
-    const lead = info ? beatToSec(info.grid, 0) : 0;
-    const at = Math.round((timelineBeatToSec(L, e.atBeat) - lead) * SR);
-    const g = Math.pow(10, e.gainDb / 20);
-    for (let j = 0; j < audio.channels[0].length; j++) {
-      const o = at + j;
-      if (o < 0) continue;
-      if (o >= total) break;
-      out[0][o] += audio.channels[0][j] * g;
-      out[1][o] += audio.channels[1][j] * g;
-    }
+  for (const track of audibleTracks(c)) {
+    const items = [...track.items].sort((a, b) => a.at - b.at);
+    const tg = Math.pow(10, track.gainDb / 20);
+    items.forEach(it => {
+      const info = srcInfo(it.source);
+      const audio = getAudio(it.source);
+      if (!info || info.missing || !audio) { noteMissing(it.source); return; }
+      const itemEnd = it.at + (it.srcEnd - it.srcStart);
+      const gain = tg * Math.pow(10, (it.gainDb + autoLevelDb(info, match)) / 20);
+      const key = `${it.source.kind}:${it.source.id}`;
+
+      if (it.native) {
+        const s0 = beatToSec(info.grid, it.srcStart), s1 = beatToSec(info.grid, it.srcEnd);
+        const o0 = tlBeatToSec(c, it.at);
+        const env = itemEnvelope(o0, o0 + (s1 - s0), it.fadeIn > 0 ? (it.fadeIn * 60) / tlTempoAt(c, it.at) : 0, it.fadeOut > 0 ? (it.fadeOut * 60) / tlTempoAt(c, it.at) : 0);
+        mix(audio, key, s0, s1, 1, o0, null, null, gain, env);
+        return;
+      }
+
+      // neighbours on the same track that touch this item get the join crossfade
+      const prev = items.find(p => !p.native && p !== it && p.at + (p.srcEnd - p.srcStart) === it.at);
+      const next = items.find(n => !n.native && n !== it && n.at === itemEnd);
+      const joinIn = prev ? joinFade(it) : null;
+      const joinOut = next ? joinFade(next) : null;
+      const o0 = tlBeatToSec(c, it.at), o1 = tlBeatToSec(c, itemEnd);
+      const env = itemEnvelope(o0, o1, (tlBeatToSec(c, it.at + it.fadeIn) - o0), (o1 - tlBeatToSec(c, itemEnd - it.fadeOut)));
+      const ps = pieces(c, it, info);
+      ps.forEach((p, j) => {
+        const before: Fade = j === 0 ? joinIn : { w: CUT_SEC, shape: 'linear' };
+        const after: Fade = j === ps.length - 1 ? joinOut : { w: CUT_SEC, shape: 'linear' };
+        mix(audio, key, p.s0, p.s1, p.ratio, p.o0, before, after, gain, env);
+      });
+    });
   }
 
   const fade = Math.min(total, Math.round(END_FADE_SEC * SR));
@@ -118,10 +128,16 @@ export function render(
 
   let peak = 0;
   for (const ch of out) for (let j = 0; j < ch.length; j++) { const v = Math.abs(ch[j]); if (v > peak) peak = v; }
+  return { audio: { sampleRate: SR, channels: out, durationSec: total / SR }, missing, peakDb: peak > 0 ? 20 * Math.log10(peak) : -Infinity };
+}
 
-  return {
-    audio: { sampleRate: SR, channels: out, durationSec: total / SR },
-    missing,
-    peakDb: peak > 0 ? 20 * Math.log10(peak) : -Infinity,
+/** Gain envelope of an item's own fade-in / fade-out (equal-power curves), in output seconds. */
+function itemEnvelope(start: number, end: number, fadeIn: number, fadeOut: number): (t: number) => number {
+  if (fadeIn <= 0 && fadeOut <= 0) return () => 1;
+  return t => {
+    let g = 1;
+    if (fadeIn > 0 && t < start + fadeIn) g *= Math.sin((Math.PI / 2) * Math.max(0, (t - start) / fadeIn));
+    if (fadeOut > 0 && t > end - fadeOut) g *= Math.sin((Math.PI / 2) * Math.max(0, (end - t) / fadeOut));
+    return g;
   };
 }

@@ -1,153 +1,160 @@
 import { test, expect } from 'vitest';
 import {
-  newChoreo, appendClip, insertClipAt, splitAt, deleteRange, removeClip, moveClip, setTransition,
-  setClipBounds, addMarker, addEffect, saveVersion, restoreVersion, usedSources, bodyOf, DEFAULT_TRANSITION,
+  newChoreo, appendItem, addTrack, removeTrack, updateTrack, moveTrack, splitAt, clearRange, removeBars, insertBars,
+  copyRange, paste, moveSelection, trimItem, setJoin, setTempoChange, removeTempoChange, addMarker, saveVersion,
+  restoreVersion, usedSources, removeItem, updateItem, DEFAULT_TRANSITION,
 } from '../../src/core/choreo-ops';
-import { layout, timelineBeatToSec, type SrcInfo } from '../../src/core/layout';
-import type { ChoreoBody, SourceRef } from '../../src/core/types';
+import type { Choreo, SourceRef } from '../../src/core/types';
 
-const A: SourceRef = { kind: 'song', id: 'A' };
-const B: SourceRef = { kind: 'song', id: 'B' };
-const M: SourceRef = { kind: 'snippet', id: 'M' };
-const info: Record<string, SrcInfo> = {
-  A: { grid: { bpm: 120, firstBeatSec: 0, downbeat: 0, countStyle: '8' }, durationSec: 200, missing: false },
-  B: { grid: { bpm: 124, firstBeatSec: 0.1, downbeat: 0, countStyle: '8' }, durationSec: 200, missing: false },
-  M: { grid: { bpm: 110, firstBeatSec: 0, downbeat: 0, countStyle: '8' }, durationSec: 30, missing: false },
-};
-const src = (r: SourceRef) => info[r.id];
+const A: SourceRef = { kind: 'song', id: 'a' };
+const B: SourceRef = { kind: 'snippet', id: 'b' };
+const spans = (c: Choreo, t = 0) => c.tracks[t].items.map(i => [i.at, i.at + i.srcEnd - i.srcStart]);
+const srcs = (c: Choreo, t = 0) => c.tracks[t].items.map(i => [i.srcStart, i.srcEnd]);
 
-function base(): ChoreoBody {
-  const c = newChoreo({ name: 'Gardetanz', category: 'Garde', startSession: 2026, targetBpm: 124 });
-  return appendClip(appendClip(bodyOf(c), A, 0, 64), B, 32, 96);
+function twoTracks(): Choreo {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 32) };
+  c = { ...c, ...addTrack(c, 'Pfiffe') };
+  c = { ...c, ...paste(c, { lengthBeats: 16, tracks: [{ items: [{ ...c.tracks[0].items[0], id: 'x', source: B, srcStart: 0, srcEnd: 16, at: 0 }] }] }, 8, c.tracks[1].id, 'overlay') };
+  return c;
 }
-const spans = (c: ChoreoBody) => c.clips.map(k => [k.startBeat, k.endBeat]);
 
-test('append adds default crossfade', () => {
-  expect(base().transitions).toEqual([{ type: 'crossfade', beats: 4 }]);
-  expect(DEFAULT_TRANSITION).toEqual({ type: 'crossfade', beats: 4 });
+test('new routine has one empty track "Musik" and schema 2', () => {
+  const c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  expect(c.schema).toBe(2);
+  expect(c.tracks.map(t => [t.name, t.items.length])).toEqual([['Musik', 0]]);
 });
 
-test('splitAt snaps to the bar and joins seamlessly', () => {
-  const s = splitAt(base(), 30);
-  expect(spans(s)).toEqual([[0, 32], [32, 64], [32, 96]]);
-  expect(s.transitions).toEqual([{ type: 'cut', beats: 0 }, { type: 'crossfade', beats: 4 }]);
-  const b0 = base();
-  expect(splitAt(b0, 64)).toBe(b0); // on a boundary: nothing to do
+test('appendItem goes to the end of its track with the default join', () => {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 16) };
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 32, 48) };
+  expect(spans(c)).toEqual([[0, 16], [16, 32]]);
+  expect(c.tracks[0].items[1].join).toEqual(DEFAULT_TRANSITION);
 });
 
-test('deleteRange inside one clip', () => {
-  const d = deleteRange(base(), 16, 48);
-  expect(spans(d)).toEqual([[0, 16], [48, 64], [32, 96]]);
-  expect(d.transitions).toEqual([DEFAULT_TRANSITION, DEFAULT_TRANSITION]);
-  expect(layout(d, src).totalBeats).toBe(96);
+test('insert splits items on all tracks and shifts everything after', () => {
+  let c = twoTracks();
+  c = { ...c, ...addMarker(c, { name: 'M', color: 'red', atBeat: 20 }) };
+  c = { ...c, ...setTempoChange(c, 24, 130) };
+  c = { ...c, ...insertBars(c, 16, 8) };
+  expect(spans(c, 0)).toEqual([[0, 16], [24, 40]]);
+  expect(srcs(c, 0)).toEqual([[0, 16], [16, 32]]);
+  expect(spans(c, 1)).toEqual([[8, 16], [24, 32]]);
+  expect(srcs(c, 1)).toEqual([[0, 8], [8, 16]]);
+  expect(c.markers[0].atBeat).toBe(28);
+  expect(c.tempoChanges).toEqual([{ atBeat: 32, bpm: 130 }]);
 });
 
-test('deleteRange across a junction', () => {
-  const d = deleteRange(base(), 47, 81); // snaps to 48..80
-  expect(spans(d)).toEqual([[0, 48], [48, 96]]);
-  expect(layout(d, src).totalBeats).toBe(96);
+test('removeBars closes the gap on all tracks', () => {
+  const c = { ...twoTracks(), ...removeBars(twoTracks(), 4, 12) };
+  expect(spans(c, 0)).toEqual([[0, 4], [4, 24]]);
+  expect(srcs(c, 0)).toEqual([[0, 4], [12, 32]]);
+  expect(spans(c, 1)).toEqual([[4, 16]]);
+  expect(srcs(c, 1)).toEqual([[4, 16]]);
 });
 
-test('deleteRange everything', () => {
-  const d = deleteRange(base(), 0, 128);
-  expect(d.clips).toEqual([]);
-  expect(d.transitions).toEqual([]);
+test('clearRange leaves a gap on the chosen tracks only', () => {
+  const base = twoTracks();
+  const c = { ...base, ...clearRange(base, [base.tracks[0].id], 8, 16) };
+  expect(spans(c, 0)).toEqual([[0, 8], [16, 32]]);
+  expect(spans(c, 1)).toEqual([[8, 24]]);
 });
 
-test('markers and effects inside a deleted range go, later ones shift', () => {
-  let c = addMarker(base(), { name: 'Finale', color: '#f00', atBeat: 100 });
-  c = addMarker(c, { name: 'weg', color: '#f00', atBeat: 20 });
-  c = addEffect(c, { snippetId: 'T', atBeat: 120, gainDb: 0 });
-  const d = deleteRange(c, 16, 48);
-  expect(d.markers.map(m => [m.name, m.atBeat])).toEqual([['Finale', 68]]);
-  expect(d.effects.map(e => e.atBeat)).toEqual([88]);
+test('paste overlay replaces what lies underneath and never overlaps', () => {
+  const base = twoTracks();
+  const clip = copyRange(base, [base.tracks[1].id], 8, 16);
+  expect(clip.lengthBeats).toBe(8);
+  const c = { ...base, ...paste(base, clip, 4, base.tracks[0].id, 'overlay') };
+  expect(spans(c, 0)).toEqual([[0, 4], [4, 12], [12, 32]]);
+  expect(c.tracks[0].items[1].source).toEqual(B);
+  expect(spans(c, 1)).toEqual([[8, 24]]); // other track untouched
 });
 
-test('insertClipAt splits and shifts', () => {
-  let c = addMarker(base(), { name: 'Teil B', color: '#0f0', atBeat: 64 });
-  c = insertClipAt(c, 33, M, 0, 32);
-  expect(spans(c)).toEqual([[0, 32], [0, 32], [32, 64], [32, 96]]);
-  expect(c.clips[1].source).toEqual(M);
-  expect(c.transitions.map(t => t.type)).toEqual(['crossfade', 'crossfade', 'crossfade']);
-  expect(c.markers[0].atBeat).toBe(96);
-  const atEnd = insertClipAt(base(), 500, M, 0, 32);
-  expect(atEnd.clips[2].source).toEqual(M);
-  const empty = insertClipAt(bodyOf(newChoreo({ name: 'x', category: 'Garde', startSession: 2026, targetBpm: 120 })), 0, M, 0, 16);
-  expect(empty.clips.length).toBe(1);
-  expect(empty.transitions).toEqual([]);
+test('paste with more tracks than exist below creates tracks', () => {
+  const base = twoTracks();
+  const clip = copyRange(base, base.tracks.map(t => t.id), 8, 16);
+  const c = { ...base, ...paste(base, clip, 0, base.tracks[1].id, 'overlay') };
+  expect(c.tracks).toHaveLength(3);
+  expect(spans(c, 2)).toEqual([[0, 8]]);
 });
 
-test('removeClip and moveClip keep the invariant', () => {
-  const c = insertClipAt(base(), 64, M, 0, 32);
-  const r = removeClip(c, c.clips[1].id);
-  expect(spans(r)).toEqual([[0, 64], [32, 96]]);
-  expect(r.transitions.length).toBe(1);
-  const m = moveClip(c, c.clips[2].id, 0);
-  expect(m.clips.map(k => k.source.id)).toEqual(['B', 'A', 'M']);
-  expect(m.transitions.length).toBe(2);
+test('paste insert pushes all tracks back by the clipboard length', () => {
+  const base = twoTracks();
+  const clip = copyRange(base, [base.tracks[0].id], 0, 8);
+  const c = { ...base, ...paste(base, clip, 16, base.tracks[0].id, 'insert') };
+  expect(spans(c, 0)).toEqual([[0, 16], [16, 24], [24, 40]]);
+  expect(spans(c, 1)).toEqual([[8, 16], [24, 32]]);
 });
 
-test('setTransition and setClipBounds', () => {
-  const c = setTransition(base(), 0, { type: 'cut', beats: 0 });
-  expect(c.transitions[0].type).toBe('cut');
-  const b1 = addMarker(base(), { name: 'x', color: '', atBeat: 100 });
-  const b = setClipBounds(b1, b1.clips[0].id, 0, 32);
-  expect(spans(b)[0]).toEqual([0, 32]);
-  expect(b.markers[0].atBeat).toBe(68);
+test('moveSelection moves a range to another track and time', () => {
+  const base = twoTracks();
+  const c = { ...base, ...moveSelection(base, [base.tracks[0].id], 0, 8, 32, 1) };
+  expect(spans(c, 0)).toEqual([[8, 32]]);
+  expect(spans(c, 1)).toEqual([[8, 24], [32, 40]]);
+  expect(srcs(c, 1)[1]).toEqual([0, 8]);
 });
 
-test('layout: ratios, seconds, stretch warning, missing', () => {
-  const l = layout(base(), src);
-  expect(l.clips[0].ratio).toBeCloseTo(124 / 120, 5);
-  expect(l.clips[0].warnStretch).toBe(false);
-  expect(l.clips[0].lengthSec).toBeCloseTo((64 * 60) / 124, 6);
-  expect(l.clips[1].startSec).toBeCloseTo((64 * 60) / 124, 6);
-  expect(l.totalSec).toBeCloseTo((128 * 60) / 124, 6);
-  const withM = insertClipAt(base(), 64, M, 0, 16);
-  expect(layout(withM, src).clips[1].warnStretch).toBe(true); // 124/110 = 1.127
-  const keep = { ...withM, clips: withM.clips.map((k, i) => (i === 1 ? { ...k, keepTempo: true } : k)) };
-  const lk = layout(keep, src);
-  expect(lk.clips[1].ratio).toBe(1);
-  expect(lk.clips[1].lengthSec).toBeCloseTo((16 * 60) / 110, 6);
-  expect(timelineBeatToSec(lk, 80)).toBeCloseTo((64 * 60) / 124 + (16 * 60) / 110, 6);
-  expect(timelineBeatToSec(lk, 84)).toBeCloseTo((64 * 60) / 124 + (16 * 60) / 110 + (4 * 60) / 124, 6);
-  const miss = layout(base(), r => (r.id === 'B' ? undefined : info[r.id]));
-  expect(miss.clips[1].missing).toBe(true);
-  expect(miss.totalBeats).toBe(128);
+test('splitAt keeps the source contiguous with a seamless join', () => {
+  const base = twoTracks();
+  const c = { ...base, ...splitAt(base, [base.tracks[0].id], 12) };
+  expect(srcs(c, 0)).toEqual([[0, 12], [12, 32]]);
+  expect(c.tracks[0].items[1].join.type).toBe('cut');
 });
 
-test('versions', () => {
-  let ch = { ...newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 124 }), ...base() };
-  ch = saveVersion(ch, 'erste', new Date(2026, 11, 13));
-  const saved = bodyOf(ch);
-  ch = { ...ch, ...deleteRange(ch, 0, 32) };
-  ch = saveVersion(ch, 'zweite', new Date(2026, 11, 14));
-  expect(ch.versions.map(v => v.n)).toEqual([1, 2]);
-  const r = restoreVersion(ch, 1);
-  expect(bodyOf(r)).toEqual(saved);
-  expect(r.versions.length).toBe(2);
+test('trimItem moves an edge and clears what it covers', () => {
+  let c = twoTracks();
+  c = { ...c, ...splitAt(c, [c.tracks[0].id], 16) };
+  const [, right] = c.tracks[0].items;
+  c = { ...c, ...trimItem(c, right.id, 'start', 20) };
+  expect(spans(c, 0)).toEqual([[0, 16], [20, 32]]);
+  expect(srcs(c, 0)[1]).toEqual([20, 32]);
+  c = { ...c, ...trimItem(c, c.tracks[0].items[0].id, 'end', 24) };
+  expect(spans(c, 0)).toEqual([[0, 24], [24, 32]]);
+  expect(srcs(c, 0)).toEqual([[0, 24], [24, 32]]);
 });
 
-test('usedSources is unique', () => {
-  const c = splitAt(base(), 32);
+test('track operations', () => {
+  let c = twoTracks();
+  const [t0, t1] = c.tracks;
+  c = { ...c, ...updateTrack(c, t1.id, { muted: true, name: 'Trommel', gainDb: -3 }) };
+  expect(c.tracks[1]).toMatchObject({ muted: true, name: 'Trommel', gainDb: -3 });
+  c = { ...c, ...moveTrack(c, t1.id, 0) };
+  expect(c.tracks.map(t => t.id)).toEqual([t1.id, t0.id]);
+  c = { ...c, ...removeTrack(c, t1.id) };
+  expect(c.tracks.map(t => t.id)).toEqual([t0.id]);
+});
+
+test('joins, items, tempo changes, versions and sources', () => {
+  let c = twoTracks();
+  const it = c.tracks[1].items[0];
+  c = { ...c, ...setJoin(c, it.id, { type: 'cut', beats: 0 }) };
+  c = { ...c, ...updateItem(c, it.id, { gainDb: -6, fadeIn: 2 }) };
+  expect(c.tracks[1].items[0]).toMatchObject({ join: { type: 'cut', beats: 0 }, gainDb: -6, fadeIn: 2 });
+  c = { ...c, ...setTempoChange(c, 0, 126) };
+  expect(c.targetBpm).toBe(126);
+  c = { ...c, ...setTempoChange(c, 16, 130) };
+  c = { ...c, ...removeTempoChange(c, 16) };
+  expect(c.tempoChanges).toEqual([]);
   expect(usedSources(c)).toEqual([A, B]);
+  const v = saveVersion(c, 'erste', new Date(2026, 11, 13));
+  const changed = { ...v, ...removeItem(v, it.id) };
+  expect(changed.tracks[1].items).toHaveLength(0);
+  expect(restoreVersion(changed, 1).tracks[1].items).toHaveLength(1);
 });
 
-test('invariant holds across random operations', () => {
-  let seed = 42;
-  const rnd = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed % n; };
-  let c = base();
-  for (let i = 0; i < 200; i++) {
-    const total = layout(c, src).totalBeats;
-    switch (rnd(6)) {
-      case 0: c = splitAt(c, rnd(total + 1)); break;
-      case 1: { const a = rnd(total + 1); c = deleteRange(c, a, a + rnd(40)); break; }
-      case 2: c = insertClipAt(c, rnd(total + 1), M, 0, 4 * (1 + rnd(8))); break;
-      case 3: if (c.clips.length) c = removeClip(c, c.clips[rnd(c.clips.length)].id); break;
-      case 4: if (c.clips.length) c = moveClip(c, c.clips[rnd(c.clips.length)].id, rnd(c.clips.length)); break;
-      case 5: c = appendClip(c, A, 0, 16); break;
-    }
-    expect(c.transitions.length).toBe(Math.max(0, c.clips.length - 1));
-    for (const k of c.clips) expect(k.endBeat).toBeGreaterThan(k.startBeat);
-  }
+test('a part pasted into the middle of another crossfades into the continuation', () => {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 32) };
+  const clip = copyRange({ ...c, ...appendItem(c, c.tracks[0].id, B, 0, 8) }, [c.tracks[0].id], 32, 40);
+  c = { ...c, ...paste(c, clip, 16, c.tracks[0].id, 'insert') };
+  expect(spans(c)).toEqual([[0, 16], [16, 24], [24, 40]]);
+  expect(c.tracks[0].items[2].join).toEqual(DEFAULT_TRANSITION);
+});
+
+test('a plain split stays seamless', () => {
+  let c = newChoreo({ name: 'G', category: 'Garde', startSession: 2026, targetBpm: 120 });
+  c = { ...c, ...appendItem(c, c.tracks[0].id, A, 0, 32) };
+  c = { ...c, ...splitAt(c, [c.tracks[0].id], 16) };
+  expect(c.tracks[0].items[1].join.type).toBe('cut');
 });

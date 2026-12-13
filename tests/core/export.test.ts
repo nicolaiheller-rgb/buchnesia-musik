@@ -4,7 +4,8 @@ import { encodeWav16 } from '../../src/core/dsp/wav';
 import { encodeMp3 } from '../../src/export/mp3';
 import { exportChoreo, exportBlockers, choreoLimit } from '../../src/export/export';
 import { choreoFolder } from '../../src/core/paths';
-import { appendClip, newChoreo, saveVersion } from '../../src/core/choreo-ops';
+import { appendItem, newChoreo, saveVersion } from '../../src/core/choreo-ops';
+import { integratedLufs } from '../../src/core/dsp/loudness';
 import { MemoryDir } from '../../src/storage/dir';
 import { initFolder, defaultLibrary } from '../../src/storage/library-store';
 import type { Choreo, Library } from '../../src/core/types';
@@ -48,7 +49,7 @@ beforeEach(async () => {
   lib = defaultLibrary();
   lib.songs.push({ id: 'A', file: 'Songs/Alte Kameraden.mp3', title: 'Alte Kameraden', artist: '', durationSec: 100, categories: [], analysis: 'done', needsCheck: false, notes: '', rating: 0, addedAt: '' });
   ch = { ...newChoreo({ name: 'Gardetanz', category: 'Garde', startSession: 2026, targetBpm: 124 }) };
-  ch = { ...ch, ...appendClip(ch, { kind: 'song', id: 'A' }, 0, 16) };
+  ch = { ...ch, ...appendItem(ch, ch.tracks[0].id, { kind: 'song', id: 'A' }, 0, 16) };
 });
 
 test('folder name', () => {
@@ -86,7 +87,24 @@ test('limit status from the rule set and override', async () => {
 test('blockers name missing files', () => {
   expect(exportBlockers(ch, lib, () => false)).toEqual([]);
   expect(exportBlockers(ch, lib, () => true)).toEqual(['Datei fehlt: Songs/Alte Kameraden.mp3']);
-  const ghost = { ...ch, clips: [{ ...ch.clips[0], source: { kind: 'song' as const, id: 'nope' } }] };
+  const ghost = { ...ch, tracks: [{ ...ch.tracks[0], items: [{ ...ch.tracks[0].items[0], source: { kind: 'song' as const, id: 'nope' } }] }] };
   expect(exportBlockers(ghost, lib, () => false)).toEqual(['Quelle nicht mehr in der Bibliothek']);
-  expect(exportBlockers({ ...ch, clips: [], transitions: [] }, lib, () => false)).toEqual(['Die Choreo ist noch leer.']);
+  expect(exportBlockers({ ...ch, tracks: [{ ...ch.tracks[0], items: [] }] }, lib, () => false)).toEqual(['Die Choreo ist noch leer.']);
+});
+
+test('export is normalized to the target loudness with a peak ceiling', async () => {
+  let got: Float32Array | null = null;
+  let lufs = 0;
+  const grab = async (a: import('../../src/core/types').Audio) => { got = a.channels[0]; lufs = integratedLufs(a); return new Uint8Array(10); };
+  const quiet = sine(10, 997, 0, 44100, 0.05);
+  await exportChoreo(dir, ch, lib, quiet, { mp3: true, wav: false }, grab);
+  expect(Math.abs(lufs - -14)).toBeLessThan(0.5);
+  const loud = sine(10, 997, 0, 44100, 0.99);
+  await exportChoreo(dir, ch, { ...lib, settings: { ...lib.settings, loudness: { match: true, exportLufs: -8 } } }, loud, { mp3: true, wav: false }, grab);
+  let peak = 0;
+  for (const v of got!) peak = Math.max(peak, Math.abs(v));
+  expect(20 * Math.log10(peak)).toBeLessThanOrEqual(-0.95);
+  // switched off: audio goes out untouched
+  await exportChoreo(dir, ch, { ...lib, settings: { ...lib.settings, loudness: { match: false, exportLufs: -14 } } }, quiet, { mp3: true, wav: false }, grab);
+  expect(got![1000]).toBe(quiet.channels[0][1000]);
 });

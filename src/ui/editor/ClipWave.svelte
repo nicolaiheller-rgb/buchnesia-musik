@@ -1,9 +1,9 @@
 <script lang="ts">
   import { app } from '../state.svelte';
   import { beatToSec } from '../../core/grid';
-  import type { Clip } from '../../core/types';
+  import type { Item } from '../../core/types';
 
-  let { clip, width, height = 46 }: { clip: Clip; width: number; height?: number } = $props();
+  let { clip, width, height = 46 }: { clip: Item; width: number; height?: number } = $props();
   let canvas = $state<HTMLCanvasElement>();
   let peaks = $state<Float32Array | null>(null);
 
@@ -21,7 +21,7 @@
     const info = app.srcInfo(clip.source);
     if (!peaks || !info) return;
     const buckets = peaks.length / 2;
-    const s0 = beatToSec(info.grid, clip.startBeat), s1 = beatToSec(info.grid, clip.endBeat);
+    const s0 = beatToSec(info.grid, clip.srcStart), s1 = beatToSec(info.grid, clip.srcEnd);
     const b0 = (s0 / info.durationSec) * buckets, b1 = (s1 / info.durationSec) * buckets;
     g.fillStyle = 'rgba(255,255,255,0.75)';
     const mid = height / 2;

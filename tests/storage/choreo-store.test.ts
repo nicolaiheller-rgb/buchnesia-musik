@@ -50,9 +50,20 @@ test('delete moves to trash', async () => {
 test('a routine from a newer app version is never overwritten', async () => {
   const ch = newChoreo({ name: 'Zukunft', category: 'Garde', startSession: 2026, targetBpm: 124 });
   const path = await saveChoreo(dir, ch);
-  const newer = JSON.stringify({ ...ch, schema: 2, extra: 'neu' });
+  const newer = JSON.stringify({ ...ch, schema: 3, extra: 'neu' });
   await dir.writeText(path, newer);
   const loaded = await loadChoreo(dir, path);
   await expect(saveChoreo(dir, { ...loaded, name: 'Geändert' })).rejects.toThrow(/neueren Version/);
   expect(await dir.readText(path)).toBe(newer);
+});
+
+test('a v1 routine on disk loads migrated and saves as v2', async () => {
+  const v1 = { schema: 1, id: 'old', createdAt: 'x', updatedAt: 'x', name: 'Alt', category: 'Garde', dancers: '', startSession: 2025, targetBpm: 124, countOffset: 0,
+    clips: [{ id: 'k', source: { kind: 'song', id: 's' }, startBeat: 0, endBeat: 16, keepTempo: false, gainDb: 0 }], transitions: [], effects: [], markers: [], versions: [] };
+  await dir.writeText('Choreos/Garde/2025-26 Alt/choreo.json', JSON.stringify(v1));
+  const c = await loadChoreo(dir, 'Choreos/Garde/2025-26 Alt/choreo.json');
+  expect(c.schema).toBe(2);
+  expect(c.tracks[0].items).toHaveLength(1);
+  const path = await saveChoreo(dir, c);
+  expect(JSON.parse((await dir.readText(path))!).schema).toBe(2);
 });

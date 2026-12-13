@@ -3,6 +3,7 @@
   import { CATEGORIES, type Category, type Song } from '../../core/types';
   import { sessionLabel } from '../../core/session';
   import { moveToTrash } from '../../storage/library-store';
+  import { usedSources } from '../../core/choreo-ops';
   import { mmss, bpmText } from '../common/format';
   import DropZone from '../common/DropZone.svelte';
   import { intake, ACCEPT } from './intake';
@@ -32,7 +33,8 @@
   async function trash(s: Song) {
     menuFor = null;
     if (!app.dir) return;
-    const used = app.choreos.some(e => 'choreo' in e && e.choreo.clips.some(k => k.source.kind === 'song' && k.source.id === s.id));
+    const used = app.choreos.some(e => 'choreo' in e && [e.choreo, ...e.choreo.versions.map(v => v.body)]
+      .some(b => usedSources(b).some(r => r.kind === 'song' && r.id === s.id)));
     if (used && !confirm(`„${s.title}“ wird in einer Choreo verwendet. Trotzdem in den Papierkorb legen?`)) return;
     if (await app.dir.exists(s.file)) await moveToTrash(app.dir, s.file);
     app.setLibrary({ ...app.library, songs: app.library.songs.filter(x => x.id !== s.id) });
@@ -113,7 +115,8 @@
             {#if missing}<span class="pill bad">Datei fehlt</span>
             {:else if s.analysis === 'pending'}<span class="spinner"></span>
             {:else}
-              {#if s.needsCheck}<button class="pill warn" onclick={e => { e.stopPropagation(); app.sheet = { name: 'grid', ref: { kind: 'song', id: s.id } }; }}>BPM prüfen</button>{/if}
+              {#if s.needsCheck}<button class="pill warn" onclick={e => { e.stopPropagation(); app.sheet = { name: 'grid', ref: { kind: 'song', id: s.id } }; }}>BPM prüfen</button>
+              {:else if s.tempoVaries}<button class="pill" onclick={e => { e.stopPropagation(); app.sheet = { name: 'grid', ref: { kind: 'song', id: s.id } }; }} title="Das Tempo ändert sich im Song – jeder Abschnitt wird einzeln angepasst.">Tempo schwankt</button>{/if}
               {bpmText(s.grid?.bpm)}
             {/if}
           </span>

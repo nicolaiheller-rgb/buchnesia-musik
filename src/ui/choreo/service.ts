@@ -8,9 +8,7 @@ import { saveChoreo as storeSave, loadChoreo } from '../../storage/choreo-store'
 export const DEFAULT_BPM = { Garde: 124, Schautanz: 128, Tanzmariechen: 132 } as const;
 
 export function refsOf(c: ChoreoBody): SourceRef[] {
-  const effects = c.effects.map(e => ({ kind: 'snippet' as const, id: e.snippetId }));
-  const all = [...usedSources(c), ...effects];
-  return all.filter((r, i) => all.findIndex(x => x.kind === r.kind && x.id === r.id) === i);
+  return usedSources(c);
 }
 
 export function infosFor(c: ChoreoBody): Record<string, SrcInfo> {
@@ -32,7 +30,7 @@ export async function renderBody(c: ChoreoBody): Promise<{ audio: Audio; missing
       /* rendered as silence and reported as missing */
     }
   }
-  return renderClient.render(c, infosFor(c));
+  return renderClient.render(c, infosFor(c), app.library.settings.loudness?.match ?? true);
 }
 
 /** Saves and returns the (possibly moved) path; keeps the route pointing at it. */
@@ -43,5 +41,5 @@ export async function persistChoreo(ch: Choreo): Promise<string> {
 }
 
 export async function openChoreo(path: string): Promise<Choreo> {
-  return loadChoreo(app.dir!, path);
+  return loadChoreo(app.dir!, path, r => app.srcInfo(r));
 }

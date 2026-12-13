@@ -12,6 +12,8 @@ export interface BeatGrid {
   /** Which of the first four beats is the "1" of a bar. */
   downbeat: 0 | 1 | 2 | 3;
   countStyle: '8' | '6/8';
+  /** Tempo map: [beat, seconds] pairs, sorted. When present it replaces bpm/firstBeatSec for timing. */
+  anchors?: [number, number][];
 }
 
 export type AnalysisState = 'pending' | 'done' | 'failed';
@@ -32,6 +34,10 @@ export interface Song {
   addedAt: string;
   /** BPM from iTunes, used as a plausibility hint. */
   bpmHint?: number;
+  /** The tempo map is not a straight grid. */
+  tempoVaries?: boolean;
+  /** Integrated loudness (LUFS). */
+  lufs?: number;
 }
 
 export interface Snippet {
@@ -45,9 +51,13 @@ export interface Snippet {
   durationSec: number;
   analysis: AnalysisState;
   needsCheck: boolean;
+  lufs?: number;
 }
 
+export interface LoudnessSettings { match: boolean; exportLufs: number }
+
 export interface Settings {
+  loudness: LoudnessSettings;
   clubName: string;
   renewalCycle: number;
   ruleSets: RuleSet[];
@@ -77,14 +87,31 @@ export interface Audio {
 
 export type SourceRef = { kind: 'song' | 'snippet'; id: string };
 
-/** A piece of a source between two source beats. */
-export interface Clip { id: string; source: SourceRef; startBeat: number; endBeat: number; keepTempo: boolean; gainDb: number }
-
 export type TransitionType = 'crossfade' | 'cut';
+/** How an item joins the item that ends exactly where it starts on the same track. */
 export interface Transition { type: TransitionType; beats: number }
 
-/** One-shot played over the music at a timeline beat. */
-export interface EffectHit { id: string; snippetId: string; atBeat: number; gainDb: number }
+/** A piece of a source (source beats srcStart..srcEnd) placed on a track at timeline beat `at`. */
+export interface Item {
+  id: string;
+  source: SourceRef;
+  srcStart: number;
+  srcEnd: number;
+  at: number;
+  gainDb: number;
+  join: Transition;
+  /** Fade-in / fade-out length in timeline beats (0 = none). */
+  fadeIn: number;
+  fadeOut: number;
+  /** Plays at its original speed ("Originaltempo"), not stretched to the routine. */
+  native: boolean;
+}
+
+export interface Track { id: string; name: string; muted: boolean; solo: boolean; gainDb: number; items: Item[] }
+
+/** From `atBeat` (timeline) on, the routine runs at `bpm`. */
+export interface TempoChange { atBeat: number; bpm: number }
+
 export interface Marker { id: string; name: string; color: string; atBeat: number }
 
 export interface ChoreoBody {
@@ -92,14 +119,14 @@ export interface ChoreoBody {
   category: Category;
   dancers: string;
   startSession: number;
+  /** Base tempo of the routine (from beat 0). */
   targetBpm: number;
   ruleSetId?: string;
   limitOverride?: { minSec?: number; maxSec?: number };
   /** Count shift for the count row (4 → the routine starts on "5"). */
   countOffset: number;
-  clips: Clip[];
-  transitions: Transition[];
-  effects: EffectHit[];
+  tracks: Track[];
+  tempoChanges: TempoChange[];
   markers: Marker[];
 }
 

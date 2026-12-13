@@ -2,7 +2,7 @@ import type { Audio, BeatGrid } from '../core/types';
 import { createRpc } from './rpc';
 
 export interface AnalysisRequest { left: Float32Array; right: Float32Array; sampleRate: number }
-export interface AnalysisResponse { grid: BeatGrid; confidence: number; needsCheck: boolean; durationSec: number; peaks: Float32Array }
+export interface AnalysisResponse { grid: BeatGrid; confidence: number; needsCheck: boolean; tempoVaries: boolean; lufs: number; durationSec: number; peaks: Float32Array }
 
 const analysisRpc = createRpc<AnalysisRequest, AnalysisResponse>(
   () => new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' }),
@@ -23,7 +23,7 @@ import type { SrcInfo } from '../core/layout';
 export type RenderRequest =
   | { type: 'source'; key: string; left: Float32Array; right: Float32Array; sampleRate: number }
   | { type: 'drop'; key: string }
-  | { type: 'render'; body: ChoreoBody; infos: Record<string, SrcInfo> };
+  | { type: 'render'; body: ChoreoBody; infos: Record<string, SrcInfo>; match: boolean };
 export type RenderResponse =
   | { type: 'ok' }
   | { type: 'audio'; left: Float32Array; right: Float32Array; missing: SourceRef[]; peakDb: number };
@@ -46,8 +46,8 @@ export const renderClient = {
     loaded.delete(sourceKey(r));
     await renderRpc.call({ type: 'drop', key: sourceKey(r) });
   },
-  async render(body: ChoreoBody, infos: Record<string, SrcInfo>): Promise<{ audio: Audio; missing: SourceRef[]; peakDb: number }> {
-    const res = await renderRpc.call({ type: 'render', body: plain(body), infos: plain(infos) });
+  async render(body: ChoreoBody, infos: Record<string, SrcInfo>, match = false): Promise<{ audio: Audio; missing: SourceRef[]; peakDb: number }> {
+    const res = await renderRpc.call({ type: 'render', body: plain(body), infos: plain(infos), match });
     if (res.type !== 'audio') throw new Error('render failed');
     return {
       audio: { sampleRate: 44100, channels: [res.left, res.right], durationSec: res.left.length / 44100 },

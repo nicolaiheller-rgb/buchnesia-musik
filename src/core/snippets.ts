@@ -1,6 +1,6 @@
 import type { Audio, BeatGrid, Library, Snippet, SnippetType } from './types';
 import type { Dir } from '../storage/dir';
-import { barStartBeat, beatToSec } from './grid';
+import { barStartBeat, beatToSec, secToBeat } from './grid';
 import { safeFileName, uniquePath } from './filenames';
 import { encodeWav16 } from './dsp/wav';
 import { uid } from './uid';
@@ -18,9 +18,15 @@ export function cutSnippet(audio: Audio, grid: BeatGrid, fromBar: number, toBar:
   const a = Math.round(cutStart * audio.sampleRate);
   const b = Math.max(a + 1, Math.round(cutEnd * audio.sampleRate));
   const channels: [Float32Array, Float32Array] = [audio.channels[0].slice(a, b), audio.channels[1].slice(a, b)];
+  const b0 = pickup ? startBeat - 1 : startBeat;
+  const out: BeatGrid = { bpm: grid.bpm, firstBeatSec: beatToSec(grid, b0) - cutStart, downbeat: pickup ? 1 : 0, countStyle: grid.countStyle };
+  if (grid.anchors) {
+    const inner = grid.anchors.filter(x => x[0] > b0 && x[0] < endBeat);
+    out.anchors = [b0, ...inner.map(x => x[0]), endBeat].map(sb => [sb - b0, beatToSec(grid, sb) - cutStart] as [number, number]);
+  }
   return {
     audio: { sampleRate: audio.sampleRate, channels, durationSec: (b - a) / audio.sampleRate },
-    grid: { bpm: grid.bpm, firstBeatSec: beatToSec(grid, pickup ? startBeat - 1 : startBeat) - cutStart, downbeat: pickup ? 1 : 0, countStyle: grid.countStyle },
+    grid: out,
     lengthBars: toBar - fromBar,
   };
 }
@@ -42,5 +48,5 @@ export async function saveSnippet(
 
 /** Bars of a snippet = whole bars from its "1" to its end. */
 export function snippetBars(grid: BeatGrid, durationSec: number): number {
-  return Math.max(0, Math.floor(((durationSec - beatToSec(grid, grid.downbeat)) * grid.bpm) / 60 / 4 + 1e-6));
+  return Math.max(0, Math.floor((secToBeat(grid, durationSec) - grid.downbeat) / 4 + 1e-6));
 }

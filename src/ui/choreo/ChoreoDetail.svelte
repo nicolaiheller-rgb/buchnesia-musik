@@ -11,11 +11,13 @@
   import { mmss, bpmText } from '../common/format';
   import RenewalBadge from './RenewalBadge.svelte';
   import ExportSheet from './ExportSheet.svelte';
+  import CompareView from './CompareView.svelte';
   import { openChoreo, persistChoreo, renderBody } from './service';
 
   let { path }: { path: string } = $props();
   let ch = $state<Choreo | null>(null);
   let exporting = $state(false);
+  let comparing = $state(false);
   let rendering = $state(false);
 
   $effect(() => { void openChoreo(path).then(c => (ch = c)).catch(e => app.toast((e as Error).message, 'error')); });
@@ -70,11 +72,11 @@
           <span class="tabular">{bpmText(ch.targetBpm)} BPM</span>
         </div>
         <div class="buttons">
-          <button class="btn large light" onclick={playAll} disabled={!ch.clips.length || rendering}>
+          <button class="btn large light" onclick={playAll} disabled={!usedSources(ch).length || rendering}>
             {#if rendering}<span class="spinner"></span>{:else}▶{/if} Abspielen
           </button>
           <button class="btn large glass" onclick={() => (app.route = { name: 'editor', path })}>✎ Bearbeiten</button>
-          <button class="btn large glass" onclick={() => (exporting = true)} disabled={!ch.clips.length}>⤓ Exportieren</button>
+          <button class="btn large glass" onclick={() => (exporting = true)} disabled={!usedSources(ch).length}>⤓ Exportieren</button>
         </div>
       </div>
     </section>
@@ -94,7 +96,8 @@
     </section>
 
     <section class="block">
-      <h3>Versionen</h3>
+      <div class="vhead"><h3>Versionen</h3>
+        {#if ch.versions.length}<button class="btn" onclick={() => (comparing = true)}>Versionen vergleichen</button>{/if}</div>
       {#if ch.versions.length}
         <div class="versions">
           {#each [...ch.versions].reverse() as v}
@@ -115,10 +118,6 @@
           <div class="src">{e ? ('title' in e ? e.title : `✂ ${e.name}`) : 'Unbekannte Quelle'}
             {#if app.isMissing(r)}<span class="pill bad">Datei fehlt</span>{/if}</div>
         {/each}
-        {#each ch.effects.map(x => x.snippetId).filter((x, i, a) => a.indexOf(x) === i) as id}
-          {@const e = app.library.snippets.find(s => s.id === id)}
-          <div class="src">◆ {e?.name ?? 'Effekt'}</div>
-        {/each}
       </div>
     </section>
 
@@ -127,6 +126,7 @@
     </section>
   </div>
   {#if exporting}<ExportSheet choreo={ch} onclose={() => (exporting = false)} />{/if}
+  {#if comparing}<CompareView {ch} onclose={() => (comparing = false)} />{/if}
 {:else}
   <div class="empty"><span class="spinner"></span></div>
 {/if}
@@ -150,6 +150,7 @@
   .flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .step { padding: 6px 12px; border-radius: 8px; background: color-mix(in srgb, var(--c) 20%, transparent); color: var(--c); font-weight: 600; }
   .arrow { color: var(--text-tertiary); }
+  .vhead { display: flex; align-items: center; gap: 12px; justify-content: space-between; max-width: 640px; }
   .versions { display: flex; flex-direction: column; gap: 4px; max-width: 640px; }
   .ver { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--separator); }
   .ver button { margin-left: auto; }
